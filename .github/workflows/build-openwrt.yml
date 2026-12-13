@@ -48,17 +48,18 @@ jobs:
           set -euxo pipefail
           cat >> feeds.conf.default <<'FEEDS'
           src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main
-          src-git argon https://github.com/jerrykuku/luci-theme-argon.git
           src-git istore https://github.com/linkease/istore.git;main
           FEEDS
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Import DDNSTO packages
+      - name: Import Argon theme and DDNSTO packages
         run: |
           set -euxo pipefail
           git clone --depth=1 https://github.com/linkease/nas-packages.git nas-packages
           git clone --depth=1 https://github.com/linkease/nas-packages-luci.git nas-packages-luci
+
+          git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git openwrt/package/luci-theme-argon
 
           copy_package() {
             repo="$1"
@@ -68,8 +69,8 @@ jobs:
               echo "ERROR: package '$package' not found in $repo"
               return 1
             fi
-            mkdir -p "openwrt/package/local-extra/$package"
-            cp -a "$source_dir"/. "openwrt/package/local-extra/$package"/
+            mkdir -p "openwrt/package/$package"
+            cp -a "$source_dir"/. "openwrt/package/$package"/
             echo "Imported $package from $source_dir"
           }
 
