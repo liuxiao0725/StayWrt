@@ -96,7 +96,6 @@ jobs:
           CONFIG_PACKAGE_nikki=y
           CONFIG_PACKAGE_mihomo-meta=y
           CONFIG_PACKAGE_luci-app-nikki=y
-          CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
 
           CONFIG_PACKAGE_ddnsto=y
           CONFIG_PACKAGE_luci-app-ddnsto=y
@@ -116,7 +115,7 @@ jobs:
 
           grep -qx 'CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_PARTSIZE=448' .config
-          for package in luci-theme-argon nikki mihomo-meta luci-app-nikki luci-i18n-nikki-zh-cn ddnsto luci-app-ddnsto ppp-mod-pppoe luci-proto-ppp; do
+          for package in luci-theme-argon nikki mihomo-meta luci-app-nikki ddnsto luci-app-ddnsto ppp-mod-pppoe luci-proto-ppp; do
             grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
               echo "ERROR: requested package not selected: ${package}"
               exit 1
