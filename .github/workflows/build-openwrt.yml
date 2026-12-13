@@ -50,6 +50,7 @@ jobs:
           src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main
           FEEDS
           ./scripts/feeds update -a
+          git -C feeds/nikki checkout 2f47af550bc2562f103b4966f494e456b0e0b931
           # Exclude conflicting packages before feed installation and Kconfig generation.
           rm -rf feeds/nikki/mihomo-alpha
           rm -rf feeds/luci/applications/luci-app-weechat
@@ -102,6 +103,7 @@ jobs:
 
           CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-ddnsto-zh-cn=y
           CONFIG_PACKAGE_ca-bundle=y
           CONFIG_PACKAGE_curl=y
           CONFIG_PACKAGE_block-mount=y
@@ -113,6 +115,7 @@ jobs:
           make defconfig
 
           grep -qx 'CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_PARTSIZE=448' .config
           for package in luci-theme-argon nikki mihomo-meta luci-app-nikki luci-i18n-nikki-zh-cn ddnsto luci-app-ddnsto ppp-mod-pppoe luci-proto-ppp; do
             grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
               echo "ERROR: requested package not selected: ${package}"
@@ -140,8 +143,12 @@ jobs:
           set network.wan.password=''
           set network.wan.ipv6='auto'
           set luci.main.mediaurlbase='/luci-static/argon'
+          set luci.main.lang='zh_cn'
+          set nikki.proxy.ipv4_dns_hijack='0'
+          set nikki.proxy.ipv6_dns_hijack='0'
           commit network
           commit luci
+          commit nikki
           EOF
           exit 0
           UCI
