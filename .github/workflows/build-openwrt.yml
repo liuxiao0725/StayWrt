@@ -52,6 +52,12 @@ jobs:
           FEEDS
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          # The Nikki feed publishes two mutually exclusive Mihomo variants.
+          # Keep the stable Meta variant for this stability-focused image.
+          rm -f package/feeds/nikki/mihomo-alpha
+          # This unrelated LuCI package currently introduces a Kconfig cycle
+          # through the two mutually dependent Weechat variants.
+          rm -f package/feeds/luci/luci-app-weechat
 
       - name: Import Argon theme and DDNSTO packages
         run: |
@@ -94,6 +100,7 @@ jobs:
           CONFIG_PACKAGE_luci-lib-taskd=y
 
           CONFIG_PACKAGE_nikki=y
+          CONFIG_PACKAGE_mihomo-meta=y
           CONFIG_PACKAGE_luci-app-nikki=y
           CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
 
