@@ -54,7 +54,7 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Import DDNSTO and iStore task helper packages
+      - name: Import DDNSTO packages
         run: |
           set -euxo pipefail
           git clone --depth=1 https://github.com/linkease/nas-packages.git nas-packages
@@ -75,7 +75,6 @@ jobs:
 
           copy_package nas-packages ddnsto
           copy_package nas-packages-luci luci-app-ddnsto
-          copy_package nas-packages-luci luci-lib-taskd
 
       - name: Configure JDCloud RE-CP-03 and packages
         working-directory: openwrt
