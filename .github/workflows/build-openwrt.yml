@@ -1,0 +1,182 @@
+name: Build OpenWrt 25.12.6 - JDCloud RE-CP-03
+
+on:
+  push:
+    branches:
+      - openwrt-25.12.6
+    paths:
+      - .github/workflows/build-openwrt.yml
+      - config/**
+      - defconfig/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: re-cp-03-openwrt-25.12.6
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib \
+            g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
+            ca-certificates ccache device-tree-compiler
+
+      - name: Checkout official OpenWrt stable source
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/openwrt/openwrt.git openwrt
+          cd openwrt
+          git checkout --detach v25.12.6
+          git rev-parse HEAD | tee ../openwrt-commit.txt
+          printf 'OpenWrt release: ' | tee ../source-version.txt
+          git describe --tags --exact-match | tee -a ../source-version.txt
+          grep -E '^(LINUX_VERSION|LINUX_VERMAGIC)' include/kernel-6.12 | tee ../kernel-version.txt || true
+
+      - name: Add package feeds
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          cat >> feeds.conf.default <<'FEEDS'
+          src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main
+          src-git argon https://github.com/jerrykuku/luci-theme-argon.git
+          src-git istore https://github.com/linkease/istore.git;main
+          FEEDS
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Import DDNSTO and iStore task helper packages
+        run: |
+          set -euxo pipefail
+          git clone --depth=1 https://github.com/linkease/nas-packages.git nas-packages
+          git clone --depth=1 https://github.com/linkease/nas-packages-luci.git nas-packages-luci
+
+          copy_package() {
+            repo="$1"
+            package="$2"
+            source_dir="$(find "$repo" -type f -path "*/$package/Makefile" -print -quit | xargs -r dirname)"
+            if [ -z "$source_dir" ] || [ ! -f "$source_dir/Makefile" ]; then
+              echo "ERROR: package '$package' not found in $repo"
+              return 1
+            fi
+            mkdir -p "openwrt/package/local-extra/$package"
+            cp -a "$source_dir"/. "openwrt/package/local-extra/$package"/
+            echo "Imported $package from $source_dir"
+          }
+
+          copy_package nas-packages ddnsto
+          copy_package nas-packages-luci luci-app-ddnsto
+          copy_package nas-packages-luci luci-lib-taskd
+
+      - name: Configure JDCloud RE-CP-03 and packages
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          cat > .config <<'CONFIG'
+          CONFIG_TARGET_mediatek=y
+          CONFIG_TARGET_mediatek_filogic=y
+          CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y
+
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-base=y
+          CONFIG_PACKAGE_luci-compat=y
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_luci-lib-taskd=y
+
+          CONFIG_PACKAGE_nikki=y
+          CONFIG_PACKAGE_luci-app-nikki=y
+          CONFIG_PACKAGE_luci-i18n-nikki-zh-cn=y
+
+          CONFIG_PACKAGE_ddnsto=y
+          CONFIG_PACKAGE_luci-app-ddnsto=y
+
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+          CONFIG_PACKAGE_ca-bundle=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_block-mount=y
+          CONFIG
+          make defconfig
+
+          grep -qx 'CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y' .config
+          for package in luci-theme-argon luci-app-store nikki luci-app-nikki ddnsto luci-app-ddnsto; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "ERROR: requested package not selected: ${package}"
+              exit 1
+            }
+          done
+
+          ./scripts/diffconfig.sh > ../diffconfig.txt
+          cp .config ../full-config.txt
+          grep -E '^(CONFIG_LINUX_6_12|CONFIG_TARGET_mediatek|CONFIG_PACKAGE_(nikki|luci-app-nikki|luci-theme-argon|luci-app-store|ddnsto|luci-app-ddnsto))=' .config || true
+
+      - name: Download source packages
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          make -j"$(nproc)" download
+
+      - name: Build firmware
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" V=s 2>&1 | tee ../build.log
+
+      - name: Verify firmware and generate checksums
+        if: success()
+        run: |
+          set -euxo pipefail
+          target_dir="openwrt/bin/targets/mediatek/filogic"
+          test -d "$target_dir"
+          find "$target_dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*.itb' -print | tee image-list.txt
+          grep -q 'jdcloud_re-cp-03' image-list.txt
+          grep -q '\.itb$' image-list.txt
+          while IFS= read -r image; do
+            sha256sum "$image"
+          done < image-list.txt | tee image-sha256.txt
+          cp "$target_dir/sha256sums" ./openwrt-sha256sums.txt
+          test -s openwrt-commit.txt
+          test -s diffconfig.txt
+
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: re-cp-03-openwrt-build-diagnostics
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            build.log
+            diffconfig.txt
+            full-config.txt
+            openwrt-commit.txt
+            source-version.txt
+            kernel-version.txt
+
+      - name: Upload firmware and build metadata
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: re-cp-03-openwrt-25.12.6-itb
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*.itb
+            openwrt-sha256sums.txt
+            image-list.txt
+            image-sha256.txt
+            openwrt-commit.txt
+            source-version.txt
+            kernel-version.txt
+            diffconfig.txt
+            full-config.txt
