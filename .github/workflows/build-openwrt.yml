@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: re-cp-03-openwrt-25.12.6
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
