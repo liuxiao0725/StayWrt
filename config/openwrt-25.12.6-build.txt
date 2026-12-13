@@ -1,0 +1,6 @@
+Build profile: official OpenWrt v25.12.6
+Target: mediatek/filogic
+Device: jdcloud_re-cp-03 (JDCloud RE-CP-03 / MT7986A)
+Image format: sysupgrade ITB
+Packages: LuCI, Argon, iStore, Nikki, DDNSTO
+MTK vendor patches: intentionally excluded from the stable baseline.
