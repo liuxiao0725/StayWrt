@@ -1,6 +1,13 @@
-Build profile: official OpenWrt v25.12.6
+Build profile: Official OpenWrt v25.12.6 stable
+Kernel: Linux 6.12.112
 Target: mediatek/filogic
 Device: jdcloud_re-cp-03 (JDCloud RE-CP-03 / MT7986A)
-Image format: sysupgrade ITB
-Packages: LuCI, Argon, iStore, Nikki, DDNSTO
-MTK vendor patches: intentionally excluded from the stable baseline.
+Image: official device FIT sysupgrade ITB
+Partition target: 512 MiB production partition
+Image sizing: IMAGE_SIZE 512 MiB = 64 MiB base + 448 MiB ROOTFS_PARTSIZE
+Packages: LuCI Simplified Chinese, Argon, Nikki, Mihomo Meta, DDNSTO
+Nikki feed: pinned to 2f47af550bc2562f103b4966f494e456b0e0b931 (2026-12-12)
+Mihomo core: Meta v1.19.35
+Network defaults: LAN 192.168.2.1 with DHCP; WAN PPPoE with blank credentials
+Nikki defaults: IPv4/IPv6 DNS hijack disabled; proxy remains disabled until a subscription is configured
+Bootloader: retain the existing lgs2007m Baili U-Boot, BL2 and GPT; no bootloader artifacts are built or flashed
