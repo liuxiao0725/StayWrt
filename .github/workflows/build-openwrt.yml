@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: re-cp-03-immortalwrt-25.12
@@ -41,7 +41,7 @@ jobs:
           git rev-parse HEAD | tee ../immortalwrt-commit.txt
           printf 'ImmortalWrt branch: openwrt-25.12\n' | tee ../source-version.txt
           git log -1 --format='%H %s' | tee -a ../source-version.txt
-          grep -E '^LINUX_VERSION-6\.12|^LINUX_KERNEL_HASH-6\.12' target/linux/generic/kernel-6.12 | tee ../kernel-version.txt
+          grep -E '^LINUX_VERSION-6\\.12|^LINUX_KERNEL_HASH-6\\.12' target/linux/generic/kernel-6.12 | tee ../kernel-version.txt
 
       - name: Add package feeds
         working-directory: openwrt
@@ -52,7 +52,6 @@ jobs:
           FEEDS
           ./scripts/feeds update -a
           git -C feeds/nikki checkout 2f47af550bc2562f103b4966f494e456b0e0b931
-          # Exclude conflicting packages before feed installation and Kconfig generation.
           rm -rf feeds/nikki/mihomo-alpha
           rm -rf feeds/luci/applications/luci-app-weechat
           ./scripts/feeds install -a
@@ -62,9 +61,7 @@ jobs:
           set -euxo pipefail
           git clone --depth=1 https://github.com/linkease/nas-packages.git nas-packages
           git clone --depth=1 https://github.com/linkease/nas-packages-luci.git nas-packages-luci
-
           git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git openwrt/package/luci-theme-argon
-
           copy_package() {
             repo="$1"
             package="$2"
@@ -77,7 +74,6 @@ jobs:
             cp -a "$source_dir"/. "openwrt/package/$package"/
             echo "Imported $package from $source_dir"
           }
-
           copy_package nas-packages ddnsto
           copy_package nas-packages-luci luci-app-ddnsto
 
@@ -89,7 +85,6 @@ jobs:
           CONFIG_TARGET_mediatek=y
           CONFIG_TARGET_mediatek_filogic=y
           CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y
-
           CONFIG_PACKAGE_luci=y
           CONFIG_PACKAGE_luci-base=y
           CONFIG_PACKAGE_luci-compat=y
@@ -97,10 +92,8 @@ jobs:
           CONFIG_PACKAGE_nikki=y
           CONFIG_PACKAGE_mihomo-meta=y
           CONFIG_PACKAGE_luci-app-nikki=y
-
           CONFIG_PACKAGE_ddnsto=y
           CONFIG_PACKAGE_luci-app-ddnsto=y
-
           CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-ddnsto-zh-cn=y
@@ -113,7 +106,6 @@ jobs:
           CONFIG_TARGET_ROOTFS_PARTSIZE=448
           CONFIG
           make defconfig
-
           grep -qx 'CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y' .config
           grep -qx 'CONFIG_TARGET_ROOTFS_PARTSIZE=448' .config
           for package in luci-theme-argon nikki mihomo-meta luci-app-nikki ddnsto luci-app-ddnsto ppp-mod-pppoe luci-proto-ppp; do
@@ -122,7 +114,6 @@ jobs:
               exit 1
             }
           done
-
           ./scripts/diffconfig.sh > ../diffconfig.txt
           cp .config ../full-config.txt
           grep -E '^(CONFIG_LINUX_6_12|CONFIG_TARGET_ROOTFS_PARTSIZE|CONFIG_TARGET_mediatek|CONFIG_PACKAGE_(nikki|mihomo-meta|luci-app-nikki|luci-theme-argon|ddnsto|luci-app-ddnsto|ppp-mod-pppoe|luci-proto-ppp))=' .config || true
@@ -133,7 +124,6 @@ jobs:
           set -euxo pipefail
           mkdir -p files/etc/uci-defaults
           cat > files/etc/uci-defaults/99-re-cp-03-firstboot <<'UCI'
-          # First boot defaults for JDCloud RE-CP-03.
           . /lib/functions.sh
           [ "$(board_name)" = "jdcloud,re-cp-03" ] || exit 0
           uci -q batch <<'EOF'
@@ -174,7 +164,7 @@ jobs:
           test -d "$target_dir"
           find "$target_dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*.itb' -print | tee image-list.txt
           grep -q 'jdcloud_re-cp-03' image-list.txt
-          grep -q '\.itb$' image-list.txt
+          grep -q '\\.itb$' image-list.txt
           while IFS= read -r image; do
             size_bytes="$(stat -c '%s' "$image")"
             echo "Image size: $size_bytes bytes ($image)"
@@ -183,8 +173,64 @@ jobs:
             sha256sum "$image"
           done < image-list.txt | tee image-sha256.txt
           cp "$target_dir/sha256sums" ./immortalwrt-sha256sums.txt
+          sysupgrade="$(find "$target_dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
+          recovery="$(find "$target_dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*initramfs-recovery.itb' -print -quit)"
+          test -n "$sysupgrade"
+          test -n "$recovery"
+          cp "$sysupgrade" immortalwrt-25.12-mediatek-filogic-jdcloud_re-cp-03-squashfs-sysupgrade.itb
+          cp "$recovery" immortalwrt-25.12-mediatek-filogic-jdcloud_re-cp-03-initramfs-recovery.itb
+          sha256sum immortalwrt-25.12-*.itb > release-sha256sums.txt
           test -s immortalwrt-commit.txt
           test -s diffconfig.txt
+
+      - name: Publish GitHub Release with direct ITB downloads
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: immortalwrt-25.12-build-${{ github.run_number }}
+          name: ImmortalWrt 25.12 - JDCloud RE-CP-03 (Build #${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          body: |
+            Automated ImmortalWrt 25.12 build for JDCloud RE-CP-03 (MT7986A).
+
+            Source branch: immortalwrt/openwrt-25.12
+            Kernel and exact source revision are included in the attached metadata.
+            Normal upgrade image: squashfs-sysupgrade.itb
+            Recovery image: initramfs-recovery.itb
+
+            Verify the SHA256 checksums before flashing. Confirm the correct flashing method for your bootloader.
+          files: |
+            immortalwrt-25.12-mediatek-filogic-jdcloud_re-cp-03-squashfs-sysupgrade.itb
+            immortalwrt-25.12-mediatek-filogic-jdcloud_re-cp-03-initramfs-recovery.itb
+            release-sha256sums.txt
+            immortalwrt-commit.txt
+            source-version.txt
+            kernel-version.txt
+            diffconfig.txt
+            full-config.txt
+
+      - name: Upload firmware and build metadata as backup artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: re-cp-03-immortalwrt-25.12-itb
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            immortalwrt-25.12-*.itb
+            release-sha256sums.txt
+            immortalwrt-sha256sums.txt
+            image-list.txt
+            image-sha256.txt
+            immortalwrt-commit.txt
+            source-version.txt
+            kernel-version.txt
+            diffconfig.txt
+            full-config.txt
 
       - name: Upload diagnostics on failure
         if: failure()
@@ -201,21 +247,3 @@ jobs:
             source-version.txt
             kernel-version.txt
             fit-image-info.txt
-
-      - name: Upload firmware and build metadata
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: re-cp-03-immortalwrt-25.12-itb
-          if-no-files-found: error
-          retention-days: 14
-          path: |
-            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*.itb
-            immortalwrt-sha256sums.txt
-            image-list.txt
-            image-sha256.txt
-            immortalwrt-commit.txt
-            source-version.txt
-            kernel-version.txt
-            diffconfig.txt
-            full-config.txt
