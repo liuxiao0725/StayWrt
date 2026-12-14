@@ -41,7 +41,7 @@ jobs:
           git rev-parse HEAD | tee ../immortalwrt-commit.txt
           printf 'ImmortalWrt branch: openwrt-25.12\n' | tee ../source-version.txt
           git log -1 --format='%H %s' | tee -a ../source-version.txt
-          grep -E '^LINUX_VERSION-6\\.12|^LINUX_KERNEL_HASH-6\\.12' target/linux/generic/kernel-6.12 | tee ../kernel-version.txt
+          grep -E '^(LINUX_VERSION|LINUX_KERNEL_HASH)' target/linux/generic/kernel-6.12 | tee ../kernel-version.txt || true
 
       - name: Add package feeds
         working-directory: openwrt
