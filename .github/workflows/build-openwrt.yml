@@ -1,4 +1,4 @@
-name: Build OpenWrt 25.12.6 - JDCloud RE-CP-03
+name: Build ImmortalWrt 25.12 - JDCloud RE-CP-03
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: re-cp-03-openwrt-25.12.6
+  group: re-cp-03-immortalwrt-25.12
   cancel-in-progress: true
 
 jobs:
@@ -31,16 +31,17 @@ jobs:
             python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
             ca-certificates ccache device-tree-compiler u-boot-tools
 
-      - name: Checkout official OpenWrt stable source
+      - name: Checkout latest ImmortalWrt 25.12 source
         run: |
           set -euxo pipefail
-          git clone https://github.com/openwrt/openwrt.git openwrt
+          git clone https://github.com/immortalwrt/immortalwrt.git openwrt
           cd openwrt
-          git checkout --detach v25.12.6
-          git rev-parse HEAD | tee ../openwrt-commit.txt
-          printf 'OpenWrt release: ' | tee ../source-version.txt
-          git describe --tags --exact-match | tee -a ../source-version.txt
-          grep -E '^(LINUX_VERSION|LINUX_VERMAGIC)' include/kernel-6.12 | tee ../kernel-version.txt || true
+          git fetch --depth=1 origin openwrt-25.12
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD | tee ../immortalwrt-commit.txt
+          printf 'ImmortalWrt branch: openwrt-25.12\n' | tee ../source-version.txt
+          git log -1 --format='%H %s' | tee -a ../source-version.txt
+          grep -E '^LINUX_VERSION-6\.12|^LINUX_KERNEL_HASH-6\.12' target/linux/generic/kernel-6.12 | tee ../kernel-version.txt
 
       - name: Add package feeds
         working-directory: openwrt
@@ -181,22 +182,22 @@ jobs:
             dumpimage -l "$image" | tee fit-image-info.txt
             sha256sum "$image"
           done < image-list.txt | tee image-sha256.txt
-          cp "$target_dir/sha256sums" ./openwrt-sha256sums.txt
-          test -s openwrt-commit.txt
+          cp "$target_dir/sha256sums" ./immortalwrt-sha256sums.txt
+          test -s immortalwrt-commit.txt
           test -s diffconfig.txt
 
       - name: Upload diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: re-cp-03-openwrt-build-diagnostics
+          name: re-cp-03-immortalwrt-build-diagnostics
           if-no-files-found: warn
           retention-days: 7
           path: |
             build.log
             diffconfig.txt
             full-config.txt
-            openwrt-commit.txt
+            immortalwrt-commit.txt
             source-version.txt
             kernel-version.txt
             fit-image-info.txt
@@ -205,15 +206,15 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: re-cp-03-openwrt-25.12.6-itb
+          name: re-cp-03-immortalwrt-25.12-itb
           if-no-files-found: error
           retention-days: 14
           path: |
             openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*.itb
-            openwrt-sha256sums.txt
+            immortalwrt-sha256sums.txt
             image-list.txt
             image-sha256.txt
-            openwrt-commit.txt
+            immortalwrt-commit.txt
             source-version.txt
             kernel-version.txt
             diffconfig.txt
