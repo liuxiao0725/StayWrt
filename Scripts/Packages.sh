@@ -53,6 +53,20 @@ if [ -n "$GITHUB_WORKSPACE" ] && [ -d "$GITHUB_WORKSPACE/Package" ]; then
 	echo "[+] Local packages copied from repository."
 fi
 
+# PURE 轻量常用组件：Nikki + Mihomo Meta + Argon
+# Nikki 上游同时维护 LuCI、服务端与 Mihomo Meta 包，必须成套同步。
+if [ ! -d "./OpenWrt-nikki" ]; then
+	git clone --depth=1 --single-branch --branch main https://github.com/nikkinikki-org/OpenWrt-nikki.git ./OpenWrt-nikki
+fi
+for PKG in nikki luci-app-nikki mihomo-meta; do
+	[ -d "./OpenWrt-nikki/$PKG" ] && cp -rf "./OpenWrt-nikki/$PKG" ./
+done
+NIKKI_COMMIT=$(git -C ./OpenWrt-nikki rev-parse --short HEAD 2>/dev/null || echo unknown)
+echo "Nikki nikkinikki-org/OpenWrt-nikki main $NIKKI_COMMIT" >> "$GITHUB_WORKSPACE/package-versions.txt"
+
+# Argon 主题（适配 ImmortalWrt master 的 25.12 分支）
+UPDATE_PACKAGE "argon" "sbwml/luci-theme-argon" "openwrt-25.12" "pkg"
+
 # 自愈：feeds 中 rust 1.96.0 的 download-ci-llvm 预编译制品已被 rust 官方清理
 # （ci-artifacts.rust-lang.org 返回 404，host rust 编译必挂；2026-11-12 起 25.12 仓库即因此失败）。
 # 上游 openwrt/packages 已在 1.96.1 修复（改 download-ci-llvm=false，master 构建已验证可行），
