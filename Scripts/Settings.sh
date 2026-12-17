@@ -113,11 +113,7 @@ fi
 uci commit luci
 exit 0
 EOF
-chmod +x files/etc/uci-defaults/99-default-themeuci commit luci
-exit 0
-EOF
-	chmod +x files/etc/uci-defaults/99-default-theme
-fi
+chmod +x files/etc/uci-defaults/99-default-theme
 
 # =========================================================
 # 智能系统调优：优化内存水位线 (min_free_kbytes)
