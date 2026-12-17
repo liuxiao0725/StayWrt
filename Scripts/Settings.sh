@@ -98,7 +98,7 @@ EOF
 chmod +x files/etc/uci-defaults/99-default-timezone
 
 # =========================================================
-# 主题：所有版本默认 Argon；仅注册实际编译进固件的主题
+# 主题：PURE 默认 Argon；仅注册实际编译进固件的主题
 # =========================================================
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/99-default-theme <<'EOF'
@@ -113,7 +113,11 @@ fi
 uci commit luci
 exit 0
 EOF
-chmod +x files/etc/uci-defaults/99-default-theme
+chmod +x files/etc/uci-defaults/99-default-themeuci commit luci
+exit 0
+EOF
+	chmod +x files/etc/uci-defaults/99-default-theme
+fi
 
 # =========================================================
 # 智能系统调优：优化内存水位线 (min_free_kbytes)
