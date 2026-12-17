@@ -98,31 +98,22 @@ EOF
 chmod +x files/etc/uci-defaults/99-default-timezone
 
 # =========================================================
-# 主题：PLUS/PROMAX 默认 Argon（Design 兜底，bootstrap 保底）；
-# 并清理主题下拉框——sysupgrade 保留配置时 /etc/config/luci 会残留
-# 未安装主题的选项，选中即跳回默认主题，这里按实际编译内容重建列表
+# 主题：所有版本默认 Argon；仅注册实际编译进固件的主题
 # =========================================================
-if [[ "${WRT_PROFILE^^}" != "PURE" ]]; then
-	mkdir -p files/etc/uci-defaults
-	cat > files/etc/uci-defaults/99-default-theme <<'EOF'
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/99-default-theme <<'EOF'
 #!/bin/sh
-# 主题下拉框只保留实际编译进固件的主题
 uci -q delete luci.themes
 uci set luci.themes='internal'
 [ -d /www/luci-static/bootstrap ] && uci set luci.themes.Bootstrap='/luci-static/bootstrap'
 [ -d /www/luci-static/argon ] && uci set luci.themes.Argon='/luci-static/argon'
-[ -d /www/luci-static/design ] && uci set luci.themes.Design='/luci-static/design'
-# 默认主题：Argon，缺失回退 Design，再退 bootstrap
 if [ -d /www/luci-static/argon ]; then
 	uci set luci.main.mediaurlbase='/luci-static/argon'
-elif [ -d /www/luci-static/design ]; then
-	uci set luci.main.mediaurlbase='/luci-static/design'
 fi
 uci commit luci
 exit 0
 EOF
-	chmod +x files/etc/uci-defaults/99-default-theme
-fi
+chmod +x files/etc/uci-defaults/99-default-theme
 
 # =========================================================
 # 智能系统调优：优化内存水位线 (min_free_kbytes)
