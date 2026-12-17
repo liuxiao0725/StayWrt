@@ -63,6 +63,9 @@ for PKG in nikki luci-app-nikki mihomo-meta; do
 done
 NIKKI_COMMIT=$(git -C ./OpenWrt-nikki rev-parse --short HEAD 2>/dev/null || echo unknown)
 echo "Nikki nikkinikki-org/OpenWrt-nikki main $NIKKI_COMMIT" >> "$GITHUB_WORKSPACE/package-versions.txt"
+# 记录 DDNSTO 两个 feed 的版本，便于定时检查上游更新
+echo "ddnsto linkease/nas-packages master $(git -C ../feeds/nas_packages rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_WORKSPACE/package-versions.txt"
+echo "luci-app-ddnsto linkease/nas-packages-luci main $(git -C ../feeds/nas_packages_luci rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_WORKSPACE/package-versions.txt"
 
 # Argon 主题（适配 ImmortalWrt master 的 25.12 分支）
 UPDATE_PACKAGE "argon" "sbwml/luci-theme-argon" "openwrt-25.12" "pkg"
