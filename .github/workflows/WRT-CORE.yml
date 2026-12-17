@@ -1,0 +1,602 @@
+#云编译公用核心
+name: WRT-CORE
+
+on:
+  workflow_call:
+    inputs:
+      WRT_CONFIG:
+        required: true
+        type: string
+      WRT_THEME:
+        required: true
+        type: string
+      WRT_NAME:
+        required: true
+        type: string
+      WRT_SSID:
+        required: true
+        type: string
+      WRT_WORD:
+        required: true
+        type: string
+      WRT_IP:
+        required: true
+        type: string
+      WRT_PW:
+        required: true
+        type: string
+      WRT_REPO:
+        required: true
+        type: string
+      WRT_BRANCH:
+        required: true
+        type: string
+      WRT_SOURCE:
+        required: true
+        type: string
+      WRT_PACKAGE:
+        required: false
+        type: string
+      WRT_PROFILE:
+        required: false
+        type: string
+        default: PURE
+      WRT_TEST:
+        required: false
+        type: string
+
+env:
+  GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+  WRT_CONFIG: ${{inputs.WRT_CONFIG}}
+  WRT_THEME: ${{inputs.WRT_THEME}}
+  WRT_NAME: ${{inputs.WRT_NAME}}
+  WRT_SSID: ${{inputs.WRT_SSID}}
+  WRT_WORD: ${{inputs.WRT_WORD}}
+  WRT_IP: ${{inputs.WRT_IP}}
+  WRT_PW: ${{inputs.WRT_PW}}
+  WRT_REPO: ${{inputs.WRT_REPO}}
+  WRT_BRANCH: ${{inputs.WRT_BRANCH}}
+  WRT_SOURCE: ${{inputs.WRT_SOURCE}}
+  WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
+  WRT_PROFILE: ${{inputs.WRT_PROFILE}}
+  WRT_PKG_INFO: 无（纯净版不集成外部插件）
+  WRT_CHANGELOG: 首次发布或无对比基准，未生成变更列表
+  WRT_TEST: ${{inputs.WRT_TEST}}
+
+jobs:
+  core:
+    name: ${{inputs.WRT_SOURCE}}
+    runs-on: ubuntu-24.04
+    outputs:
+      cache_prefix: ${{steps.initialize-cache.outputs.cache_prefix}}
+      cache_key: ${{steps.initialize-cache.outputs.cache_key}}
+      cache_started: ${{steps.initialize-cache.outputs.cache_started}}
+      cache_prefix_go: ${{steps.initialize-cache.outputs.cache_prefix_go}}
+    steps:
+      - name: Checkout Projects
+        uses: actions/checkout@v4
+
+      - name: Initialization Environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo -E apt -yqq purge firefox
+          sudo -E apt -yqq update
+          sudo -E apt -yqq full-upgrade
+          sudo -E apt -yqq autoremove --purge
+          sudo -E apt -yqq autoclean
+          sudo -E apt -yqq clean
+          sudo -E apt -yqq install dos2unix libfuse-dev libxml2 python3-setools python3-setuptools
+          sudo bash -c 'bash <(curl -sL https://build-scripts.immortalwrt.org/init_build_environment.sh)'
+          sudo -E systemctl daemon-reload
+          sudo -E timedatectl set-timezone "Asia/Shanghai"
+
+          sudo mkdir -p /mnt/build_wrt
+          sudo chown $USER:$USER /mnt/build_wrt
+          sudo ln -s /mnt/build_wrt $GITHUB_WORKSPACE/wrt
+
+      - name: Initialization Values
+        run: |
+          echo "WRT_DATE=$(TZ=UTC-8 date +"%y.%m.%d-%H.%M.%S")" >> $GITHUB_ENV
+          echo "WRT_MARK=${GITHUB_REPOSITORY%%/*}" >> $GITHUB_ENV
+          WRT_PROFILE_UPPER=$(echo "${WRT_PROFILE:-PURE}" | tr '[:lower:]' '[:upper:]')
+          case "$WRT_PROFILE_UPPER" in
+            PURE|PLUS|PROMAX) ;;
+            *) echo "Unsupported WRT_PROFILE: $WRT_PROFILE" >&2; exit 1 ;;
+          esac
+          echo "WRT_PROFILE=$WRT_PROFILE_UPPER" >> $GITHUB_ENV
+          case "$WRT_PROFILE_UPPER" in
+            PROMAX)
+              echo "WRT_PROFILE_PRETTY=ProMax" >> $GITHUB_ENV
+              echo "WRT_PROFILE_DESC=ProMax 版，Plus 全家桶基础上追加实时带宽监控（nlbwmon）、DDNSTO 内网穿透远程管理；启用 AdGuard Home 与 OpenClash 前请先阅读 README 的「Plus 版使用提示」" >> $GITHUB_ENV ;;
+            PLUS)
+              echo "WRT_PROFILE_PRETTY=Plus" >> $GITHUB_ENV
+              echo "WRT_PROFILE_DESC=Plus 版，预装 OpenClash、Docker/Dockerman、AdGuard Home、DDNS、ttyd、UPnP、iStore 商店及分区扩容、网络唤醒等实用插件，刷完即用；启用 AdGuard Home 与 OpenClash 前请先阅读 README 的「Plus 版使用提示」" >> $GITHUB_ENV ;;
+            *)
+              echo "WRT_PROFILE_PRETTY=Pure" >> $GITHUB_ENV
+              echo "WRT_PROFILE_DESC=纯净版，轻量稳定，仅含基础网络与常用管理插件，扩展插件按需自行安装" >> $GITHUB_ENV ;;
+          esac
+          WRT_INFO="${WRT_SOURCE%%/*}"
+          echo "WRT_INFO=$WRT_INFO" >> $GITHUB_ENV
+          echo "WRT_TARGET=$(grep -m 1 -oP '^CONFIG_TARGET_\K[\w]+(?=\=y)' ./Config/$WRT_CONFIG.txt)" >> $GITHUB_ENV
+          echo "WRT_WIFI=wifi-yes" >> $GITHUB_ENV
+          # Promax = PLUS 配置 + PROMAX 追加配置，按顺序叠加
+          WRT_EXTRA_CONFIG=""
+          if [[ "$WRT_PROFILE_UPPER" == "PROMAX" ]]; then
+            for f in GENERAL_AX6000_PLUS.txt GENERAL_AX6000_PROMAX.txt; do
+              [[ -f ./Config/$f ]] && WRT_EXTRA_CONFIG="$WRT_EXTRA_CONFIG ./Config/$f"
+            done
+          elif [[ -f ./Config/GENERAL_AX6000_${WRT_PROFILE_UPPER}.txt ]]; then
+            WRT_EXTRA_CONFIG="./Config/GENERAL_AX6000_${WRT_PROFILE_UPPER}.txt"
+          fi
+          echo "WRT_EXTRA_CONFIG=$WRT_EXTRA_CONFIG" >> $GITHUB_ENV
+          echo "WRT_KVER=none" >> $GITHUB_ENV
+          echo "WRT_LIST=none" >> $GITHUB_ENV
+
+      - name: Check Upstream Changes
+        id: changes
+        run: |
+          # 默认不跳过
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          CHANGELOG=$(mktemp)
+          CHANGED=0
+
+          # 以同配置同版本的最近一次 Release 为比对基准
+          LATEST_TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
+            --jq "[.[] | select(.tag_name | startswith(\"$WRT_CONFIG-$WRT_PROFILE-\"))] | sort_by(.created_at) | last | .tag_name // empty" 2>/dev/null) || LATEST_TAG=""
+
+          if [[ -n "$LATEST_TAG" ]]; then
+            echo "Last release: $LATEST_TAG"
+
+            # 比对 immortalwrt 源码 commit（Release 正文记录的是短哈希，前缀匹配）
+            LAST_HASH=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LATEST_TAG" --jq '.body' 2>/dev/null \
+              | grep -oP '提交版本：\K[0-9a-f]+' | head -1) || LAST_HASH=""
+            CUR_HASH=$(git ls-remote "$WRT_REPO" "refs/heads/$WRT_BRANCH" 2>/dev/null | cut -f1) || CUR_HASH=""
+            echo "immortalwrt source: last=$LAST_HASH current=${CUR_HASH:0:7}"
+            if [[ -z "$LAST_HASH" || -z "$CUR_HASH" ]]; then
+              CHANGED=1  # 读不到宁可照编
+            elif [[ "$CUR_HASH" != "$LAST_HASH"* ]]; then
+              CHANGED=1
+              {
+                echo "**$WRT_SOURCE@$WRT_BRANCH**："
+                CMP=$(gh api "repos/$WRT_SOURCE/compare/$LAST_HASH...$CUR_HASH" 2>/dev/null) || CMP=""
+                echo "$CMP" | jq -r '.commits[0:20][]? | "- " + (.commit.message | split("\n")[0])' 2>/dev/null || true
+                N=$(echo "$CMP" | jq -r '.total_commits // 0' 2>/dev/null) || N=0
+                if [[ "$N" =~ ^[0-9]+$ && "$N" -gt 20 ]]; then echo "- ……等共 $N 个提交"; fi
+                echo ""
+              } >> "$CHANGELOG"
+            fi
+
+            # PLUS/PROMAX 版追加比对插件仓库 commit（上次构建记录在 Release 的 Packages-*.txt 附件中）
+            if [[ "$WRT_PROFILE" != "PURE" ]]; then
+              PKG_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LATEST_TAG" \
+                --jq '.assets[] | select(.name | startswith("Packages-")) | .browser_download_url' 2>/dev/null | head -1) || PKG_URL=""
+              if [[ -z "$PKG_URL" ]]; then
+                CHANGED=1  # 记录缺失宁可照编
+              else
+                PKG_FILE=$(mktemp)
+                curl -sL "$PKG_URL" -o "$PKG_FILE" || true
+                if [[ ! -s "$PKG_FILE" ]]; then
+                  CHANGED=1
+                else
+                  while read -r NAME REPO BRANCH COMMIT; do
+                    if [[ -z "$REPO" || -z "$BRANCH" || -z "$COMMIT" ]]; then continue; fi
+                    CUR=$(git ls-remote "https://github.com/$REPO.git" "refs/heads/$BRANCH" 2>/dev/null | cut -f1) || CUR=""
+                    echo "plugin $NAME: last=$COMMIT current=${CUR:0:7}"
+                    if [[ -z "$CUR" ]]; then
+                      CHANGED=1
+                    elif [[ "$CUR" != "$COMMIT"* ]]; then
+                      CHANGED=1
+                      {
+                        echo "**$REPO@$BRANCH**："
+                        gh api "repos/$REPO/compare/$COMMIT...$CUR" \
+                          --jq '.commits[0:10][]? | "- " + (.commit.message | split("\n")[0])' 2>/dev/null || true
+                        echo ""
+                      } >> "$CHANGELOG"
+                    fi
+                  done < "$PKG_FILE"
+                fi
+              fi
+            fi
+          fi
+
+          # 变更列表写入环境变量，供 Release 正文引用
+          if [[ -s "$CHANGELOG" ]]; then
+            { echo 'WRT_CHANGELOG<<EOF'; cat "$CHANGELOG"; echo 'EOF'; } >> "$GITHUB_ENV"
+          fi
+
+          # 仅自动触发（schedule / workflow_run）执行跳过判断；
+          # 手动触发（workflow_dispatch）与 TEST 模式一律正常编译
+          case "${{ github.event_name }}" in
+            schedule|workflow_run) ;;
+            *) echo "Manual build, always compile."; exit 0 ;;
+          esac
+          if [[ "$WRT_TEST" == "true" ]]; then
+            echo "Test build, always compile."
+            exit 0
+          fi
+
+          if [[ -z "$LATEST_TAG" ]]; then
+            echo "No previous release for $WRT_CONFIG-$WRT_PROFILE, build."
+            exit 0
+          fi
+          if [[ "$CHANGED" == "1" ]]; then
+            echo "Upstream changed or unreadable, build."
+            exit 0
+          fi
+
+          echo "No upstream changes since $LATEST_TAG, skip build."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+
+      - name: Clone Code
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          git clone --depth=1 --single-branch --branch $WRT_BRANCH $WRT_REPO ./wrt/
+
+          cd ./wrt/ && echo "WRT_HASH=$(git log -1 --pretty=format:'%h')" >> $GITHUB_ENV
+
+          # GitHub Action 移除国内下载源
+          PROJECT_MIRRORS_FILE="./scripts/projectsmirrors.json"
+          if [ -f "$PROJECT_MIRRORS_FILE" ]; then
+            sed -i '/.cn\//d; /tencent/d; /aliyun/d' "$PROJECT_MIRRORS_FILE"
+          fi
+
+          # Plus/Promax 版追加 iStore 生态 feed；PassWall 依赖 feed 已随 PassWall2 移除一并删除
+          if [[ "$WRT_PROFILE" != "PURE" ]]; then
+            # iStore 应用商店 feed（is-opkg 兼容 apk）
+            echo "src-git istore https://github.com/linkease/istore.git;main" >> feeds.conf.default
+            # iStore 应用生态 feed：DDNSTO 等 app-meta 元数据 + 服务本体 + LuCI 界面
+            # （feed 名不允许带连字符，只能用字母/数字/下划线）
+            echo "src-git nas_packages https://github.com/linkease/nas-packages.git;master" >> feeds.conf.default
+            echo "src-git nas_packages_luci https://github.com/linkease/nas-packages-luci.git;main" >> feeds.conf.default
+            echo "src-git app_meta https://github.com/linkease/openwrt-app-meta.git;main" >> feeds.conf.default
+          fi
+
+      - name: Check Scripts
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          find ./ -maxdepth 3 -type f -iregex ".*\(txt\|sh\)$" -exec dos2unix {} \; -exec chmod +x {} \;
+
+      # Cache lifecycle adapted from VIKINGYFY/OpenWRT-CI (MIT, Copyright 2026 VIKINGYFY).
+      - name: Initialize Cache Values
+        id: initialize-cache
+        if: env.WRT_TEST != 'true' && steps.changes.outputs.skip != 'true'
+        run: |
+          WRT_SUBTARGET=$(grep -m 1 -oP "^CONFIG_TARGET_${WRT_TARGET}_\K[\w]+(?=\=y)" "./Config/$WRT_CONFIG.txt")
+          WRT_CACHE_SOURCE=${WRT_SOURCE//\//-}
+          WRT_CACHE_BRANCH=${WRT_BRANCH//\//-}
+          # 保留配置名隔离；PURE/PLUS 不加入键，继续共用缓存。
+          WRT_CACHE_PREFIX="wrt-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_TARGET-$WRT_SUBTARGET-$WRT_CONFIG"
+          WRT_CACHE_KEY="$WRT_CACHE_PREFIX-$(git -C ./wrt rev-parse HEAD)"
+          WRT_CACHE_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          {
+            echo "WRT_CACHE_PREFIX=$WRT_CACHE_PREFIX"
+            echo "WRT_CACHE_KEY=$WRT_CACHE_KEY"
+          } >> "$GITHUB_ENV"
+          {
+            echo "cache_prefix=$WRT_CACHE_PREFIX"
+            echo "cache_key=$WRT_CACHE_KEY"
+            echo "cache_started=$WRT_CACHE_STARTED"
+          } >> "$GITHUB_OUTPUT"
+
+          # Go 构建缓存独立键（内容寻址，跨 commit 安全复用；与主缓存隔离，仅非 PURE 版使用）
+          WRT_GOCACHE_PREFIX="wrt-gocache-$WRT_CACHE_SOURCE-$WRT_CACHE_BRANCH-$WRT_TARGET-$WRT_SUBTARGET-$WRT_CONFIG"
+          WRT_GOCACHE_KEY="$WRT_GOCACHE_PREFIX-${{ github.run_id }}-$WRT_PROFILE"
+          {
+            echo "WRT_GOCACHE_PREFIX=$WRT_GOCACHE_PREFIX"
+            echo "WRT_GOCACHE_KEY=$WRT_GOCACHE_KEY"
+          } >> "$GITHUB_ENV"
+          echo "cache_prefix_go=$WRT_GOCACHE_PREFIX" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Build Cache
+        id: check-cache
+        if: env.WRT_TEST != 'true' && steps.changes.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          # 缓存内容（ccache/宿主工具/工具链）与 profile 无关，PURE 和 PLUS 共享同一份，避免缓存翻倍挤占配额
+          key: ${{env.WRT_CACHE_KEY}}
+          # 迁移时仅回退到同一源码提交的旧键，避免旧前缀混用其他分支。
+          restore-keys: |
+            ${{env.WRT_CACHE_PREFIX}}-
+            ${{env.WRT_CONFIG}}-${{env.WRT_INFO}}-${{env.WRT_HASH}}
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+
+      - name: Restore Go Build Cache
+        id: check-gocache
+        if: env.WRT_TEST != 'true' && env.WRT_PROFILE != 'PURE' && steps.changes.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          # Go 缓存内容寻址，跨 commit 复用安全；键每次运行唯一，restore-keys 回退到最近一代
+          key: ${{env.WRT_GOCACHE_KEY}}
+          restore-keys: |
+            ${{env.WRT_GOCACHE_PREFIX}}-
+          path: |
+            ./wrt/tmp/go-build
+            ./wrt/dl/go-mod-cache
+
+      - name: Prepare Restored Build Cache
+        if: env.WRT_TEST != 'true' && steps.check-cache.outputs.cache-matched-key != '' && steps.changes.outputs.skip != 'true'
+        run: |
+          if [ -d "./wrt/staging_dir" ]; then
+            find "./wrt/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
+              find "$DIR" -type f -exec touch {} +
+            done
+
+            mkdir -p ./wrt/tmp && echo "1" > ./wrt/tmp/.build
+
+            echo "toolchain skipped done!"
+          else
+            echo "caches missed!"
+          fi
+
+      - name: Update Feeds
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/
+
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          # 额外强制安装缺失的 python 依赖
+          ./scripts/feeds install -f python3-pysocks python3-unidecode
+
+
+      - name: Custom Packages
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/package/
+
+          : > "$GITHUB_WORKSPACE/package-versions.txt"
+          $GITHUB_WORKSPACE/Scripts/Packages.sh
+          if [ -s "$GITHUB_WORKSPACE/package-versions.txt" ]; then
+            {
+              echo 'WRT_PKG_INFO<<EOF'
+              cat "$GITHUB_WORKSPACE/package-versions.txt"
+              echo 'EOF'
+            } >> "$GITHUB_ENV"
+          fi
+          #$GITHUB_WORKSPACE/Scripts/Handles.sh
+
+      - name: Custom Settings
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/
+
+          if [[ "${WRT_CONFIG,,}" == *"test"* ]]; then
+            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt >> .config
+          else
+            #cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL.txt >> .config
+            EXTRA_FILES=""
+            for f in $WRT_EXTRA_CONFIG; do EXTRA_FILES="$EXTRA_FILES $GITHUB_WORKSPACE/${f#./}"; done
+            cat $GITHUB_WORKSPACE/Config/$WRT_CONFIG.txt $GITHUB_WORKSPACE/Config/GENERAL_AX6000.txt $EXTRA_FILES >> .config
+          fi
+
+          $GITHUB_WORKSPACE/Scripts/Settings.sh
+
+          make defconfig -j$(nproc) && make clean -j$(nproc)
+
+      - name: Download Packages
+        if: env.WRT_TEST != 'true' && steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/
+
+          make download -j$(nproc)
+
+      - name: Compile Firmware
+        if: env.WRT_TEST != 'true' && steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/
+
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Save Build Cache
+        if: env.WRT_TEST != 'true' && success() && steps.check-cache.outputs.cache-hit != 'true' && steps.changes.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{env.WRT_CACHE_KEY}}
+          path: |
+            ./wrt/.ccache
+            ./wrt/staging_dir/host*
+            ./wrt/staging_dir/tool*
+
+      - name: Save Go Build Cache
+        if: env.WRT_TEST != 'true' && success() && env.WRT_PROFILE != 'PURE' && steps.changes.outputs.skip != 'true'
+        uses: actions/cache/save@v4
+        with:
+          # 键含 run_id 永远唯一，每次成功构建都保存新代；旧代由 cache-rollover 清理
+          key: ${{env.WRT_GOCACHE_KEY}}
+          path: |
+            ./wrt/tmp/go-build
+            ./wrt/dl/go-mod-cache
+
+      - name: Machine Information
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/
+
+          echo "======================="
+          lscpu | grep -E "name|Core|Thread"
+          echo "======================="
+          df -h
+          echo "======================="
+          du -h --max-depth=1
+          echo "======================="
+
+      - name: Package Firmware
+        if: steps.changes.outputs.skip != 'true'
+        run: |
+          cd ./wrt/ && mkdir -p ./upload/
+
+          cp -f ./.config ./upload/Config-"$WRT_CONFIG"-"$WRT_PROFILE"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
+          if [ -s "$GITHUB_WORKSPACE/package-versions.txt" ]; then
+            cp -f "$GITHUB_WORKSPACE/package-versions.txt" ./upload/Packages-"$WRT_CONFIG"-"$WRT_PROFILE"-"$WRT_INFO"-"$WRT_BRANCH"-"$WRT_DATE".txt
+          fi
+
+          if [[ $WRT_TEST != 'true' ]]; then
+            echo "WRT_KVER=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^kernel - \K[\d\.]+' {} \;)" >> $GITHUB_ENV
+            echo "WRT_LIST=$(find ./bin/targets/ -type f -name "*.manifest" -exec grep -oP '^luci-(app|theme)[^ ]*' {} \; | tr '\n' ' ')" >> $GITHUB_ENV
+
+            find ./bin/targets/ -iregex ".*\(buildinfo\|json\|sha256sums\|packages\)$" -exec rm -rf {} +
+
+            for FILE in $(find ./bin/targets/ -type f -iname "*$WRT_TARGET*") ; do
+              EXT=$(basename $FILE | cut -d '.' -f 2-)
+              NAME=$(basename $FILE | cut -d '.' -f 1 | grep -io "\($WRT_TARGET\).*")
+              # 去掉恒定的平台前缀（mediatek-），保留 filogic 及设备型号
+              NAME=${NAME#*-}
+              NEW_FILE="$WRT_INFO"-"$WRT_BRANCH"-"${WRT_PROFILE,,}"-"$NAME"-"$WRT_DATE"."$EXT"
+              mv -f $FILE ./upload/$NEW_FILE
+            done
+
+            find ./bin/targets/ -type f -exec mv -f {} ./upload/ \;
+
+            # 对最终命名后的固件生成校验文件，供用户刷机前验证下载完整性；失败不阻塞发布
+            # filogic 的 sysupgrade 是 .itb 格式，需与 .bin 一并纳入校验
+            (cd ./upload/ && sha256sum *.bin *.itb > sha256sums.txt 2>/dev/null || sha256sum *.bin > sha256sums.txt) || true
+
+            make clean -j$(nproc)
+          fi
+
+      - name: Build Summary
+        run: |
+          {
+            echo "## WRT Build Summary"
+            echo ""
+            echo "- Source: \`$WRT_SOURCE\`"
+            echo "- Branch: \`$WRT_BRANCH\`"
+            echo "- Config: \`$WRT_CONFIG\`"
+            echo "- Profile: \`$WRT_PROFILE\`"
+            echo "- Target: \`$WRT_TARGET\`"
+            echo "- Firmware mode: \`$WRT_WIFI\`"
+            echo "- Build time: \`$WRT_DATE\`"
+            echo "- Kernel: \`$WRT_KVER\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release Firmware
+        if: steps.changes.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          # tag 必须保持 PURE/PLUS/PROMAX 大写：在线升级插件按 tag 前缀匹配、Auto-Clean 按 tag 分组清理；
+          # 仅显示名使用 Pure/Plus/ProMax
+          name: ${{ env.WRT_CONFIG }}-${{ env.WRT_PROFILE_PRETTY }}-${{ env.WRT_INFO }}-${{ env.WRT_BRANCH }}-${{ env.WRT_DATE }}
+          tag_name: ${{ env.WRT_CONFIG }}-${{ env.WRT_PROFILE }}-${{ env.WRT_INFO }}-${{ env.WRT_BRANCH }}-${{ env.WRT_DATE }}
+          files: ./wrt/upload/*.*
+          body: |
+            📦 OpenWrt 自动编译固件（AX6000 / MT7986A）
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            📌 基本信息
+            <!-- 源码仓库：${{ env.WRT_REPO }} -->
+            <!-- 编译分支：${{ env.WRT_BRANCH }} -->
+            固件版本：${{ env.WRT_PROFILE }}
+            版本说明：${{ env.WRT_PROFILE_DESC }}
+            提交版本：${{ env.WRT_HASH }}
+            编译时间：${{ env.WRT_DATE }}
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            🆕 本次上游更新（相对上次发布）
+            ${{ env.WRT_CHANGELOG }}
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            📌 外部插件来源
+            ${{ env.WRT_PKG_INFO }}
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            🧩 设备与平台
+            设备型号：京东云无线宝百里 AX6000（RE-CP-03）
+            硬件平台：${{ env.WRT_TARGET }}
+            CPU架构：MediaTek MT7986A / Filogic 830
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            ⚙️ 固件特性
+            - WED 无线硬件卸载支持
+            - 基于 OpenWrt / ImmortalWrt（master 快照，每日跟随上游）
+            - 常用 LuCI 插件预集成
+            - 云端自动编译更新
+            - 支持自定义配置构建
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            🔐 默认登录信息
+            管理地址：${{ env.WRT_IP }}
+            管理密码：${{ env.WRT_PW }}
+
+            WiFi 名称：${{ env.WRT_SSID }}
+            WiFi 密码：${{ env.WRT_WORD }}
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            📶 WiFi 推荐设置（百里双频）
+            - 2.4G（4×4）：信道 11，带宽 20MHz（抗干扰优先）
+            - 5G（4×4）：信道 36-64 开 160MHz 满血（DFS 信道，介意雷达断流则信道 149 + 80MHz）
+            - 通用：地区 US，发射功率 24 dBm，加密 WPA2-PSK（CCMP 算法）
+            ━━━━━━━━━━━━━━━━━━━━━━━
+            📥 下载与刷机说明
+            - 本 Release 为 ${{ env.WRT_PROFILE_PRETTY }} 版固件；三个版本分开发布，请从 README 下载入口按需选择
+            - 百里（MT7986A）无 factory 镜像：首次刷入需用 U-Boot 刷写 bl2/fip/gpt 后引导，系统内升级选 sysupgrade.itb
+            - 刷机 / 救砖完整教程：[刷机救砖教程](${{ github.server_url }}/${{ github.repository }}/blob/main/Docs/刷机救砖教程.md)
+            - Config-*.txt：本次编译的完整 .config 配置，便于复现或二次定制
+            - Packages-*.txt：外部插件（OpenClash 等）的仓库、分支与 commit 记录（纯净版无外部插件，无此文件）
+            - sha256sums.txt：固件校验文件，刷机前请先校验下载完整性（方法见 README 刷机前必读）
+
+            ⚠️ 风险提示
+            刷机存在风险，请确认：
+            - 已备份原厂固件
+            - 能进入 U-Boot 或 TTL 恢复
+            - 了解分区结构
+            ━━━━━━━━━━━━━━━━━━━━━━━
+
+            💡 插件信息
+            内置组件：
+            ${{ env.WRT_LIST }}
+
+            内核版本：
+            ${{ env.WRT_KVER }}
+
+  cache-rollover:
+    name: Roll cache generations
+    needs: core
+    if: inputs.WRT_TEST != 'true' && needs.core.result == 'success' && needs.core.outputs.cache_key != ''
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: wrt-cache-rollover-${{github.ref}}-${{needs.core.outputs.cache_prefix}}
+      cancel-in-progress: false
+    env:
+      GH_REPO: ${{github.repository}}
+      WRT_CACHE_PREFIX: ${{needs.core.outputs.cache_prefix}}
+      WRT_CACHE_KEY: ${{needs.core.outputs.cache_key}}
+      WRT_CACHE_STARTED: ${{needs.core.outputs.cache_started}}
+      WRT_CACHE_PREFIX_GO: ${{needs.core.outputs.cache_prefix_go}}
+    steps:
+      - name: Roll Build Cache
+        # 清理异常只警告，不把已发布固件标为构建失败。
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          CACHES=$(gh cache list --repo "$GH_REPO" --key "$WRT_CACHE_PREFIX-" --ref "$GITHUB_REF" --limit 100 --json id,key,createdAt)
+          CURRENT_CREATED=$(jq -r --arg key "$WRT_CACHE_KEY" '[.[] | select(.key == $key) | .createdAt] | min // empty' <<< "$CACHES")
+          if [ -z "$CURRENT_CREATED" ]; then
+            echo "skip cache rollover: current cache is not available"
+            exit 0
+          fi
+
+          # 只清理早于本次恢复、且早于当前缓存的条目。
+          # 保护重叠构建新保存的缓存，也防止重跑旧提交删除较新的缓存。
+          jq -r --arg key "$WRT_CACHE_KEY" --arg started "$WRT_CACHE_STARTED" --arg current "$CURRENT_CREATED" \
+            '.[] | select(.key != $key and .createdAt < $started and .createdAt < $current) | .id' <<< "$CACHES" |
+            while IFS= read -r CACHE_ID; do
+              [ -n "$CACHE_ID" ] || continue
+              gh cache delete "$CACHE_ID" --repo "$GH_REPO" ||
+                echo "::warning::Failed to delete cache $CACHE_ID"
+            done
+
+          # Go 构建缓存滚动清理：键每次运行唯一，createdAt 早于本次启动的即旧代
+          # （PLUS/PROMAX 各存一份，PURE 无 Go 缓存故前缀可能为空）
+          if [ -n "${WRT_CACHE_PREFIX_GO:-}" ]; then
+            gh cache list --repo "$GH_REPO" --key "$WRT_CACHE_PREFIX_GO-" --ref "$GITHUB_REF" --limit 100 --json id,createdAt |
+              jq -r --arg started "$WRT_CACHE_STARTED" '.[] | select(.createdAt < $started) | .id' |
+              while IFS= read -r CACHE_ID; do
+                [ -n "$CACHE_ID" ] || continue
+                gh cache delete "$CACHE_ID" --repo "$GH_REPO" ||
+                  echo "::warning::Failed to delete go cache $CACHE_ID"
+              done
+          fi
