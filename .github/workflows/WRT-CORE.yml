@@ -59,7 +59,7 @@ env:
   WRT_SOURCE: ${{inputs.WRT_SOURCE}}
   WRT_PACKAGE: ${{inputs.WRT_PACKAGE}}
   WRT_PROFILE: ${{inputs.WRT_PROFILE}}
-  WRT_PKG_INFO: 无（纯净版不集成外部插件）
+  WRT_PKG_INFO: Nikki/Mihomo Meta、Argon、DDNSTO 版本记录
   WRT_CHANGELOG: 首次发布或无对比基准，未生成变更列表
   WRT_TEST: ${{inputs.WRT_TEST}}
 
@@ -167,8 +167,8 @@ jobs:
               } >> "$CHANGELOG"
             fi
 
-            # PLUS/PROMAX 版追加比对插件仓库 commit（上次构建记录在 Release 的 Packages-*.txt 附件中）
-            if [[ "$WRT_PROFILE" != "PURE" ]]; then
+            # 所有版本均比对外部组件仓库 commit（上次构建记录在 Packages-*.txt 附件中）
+            if [[ -n "$LATEST_TAG" ]]; then
               PKG_URL=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$LATEST_TAG" \
                 --jq '.assets[] | select(.name | startswith("Packages-")) | .browser_download_url' 2>/dev/null | head -1) || PKG_URL=""
               if [[ -z "$PKG_URL" ]]; then
@@ -303,7 +303,7 @@ jobs:
 
       - name: Restore Go Build Cache
         id: check-gocache
-        if: env.WRT_TEST != 'true' && env.WRT_PROFILE != 'PURE' && steps.changes.outputs.skip != 'true'
+        if: env.WRT_TEST != 'true' && steps.changes.outputs.skip != 'true'
         uses: actions/cache/restore@v4
         with:
           # Go 缓存内容寻址，跨 commit 复用安全；键每次运行唯一，restore-keys 回退到最近一代
@@ -399,7 +399,7 @@ jobs:
             ./wrt/staging_dir/tool*
 
       - name: Save Go Build Cache
-        if: env.WRT_TEST != 'true' && success() && env.WRT_PROFILE != 'PURE' && steps.changes.outputs.skip != 'true'
+        if: env.WRT_TEST != 'true' && success() && steps.changes.outputs.skip != 'true'
         uses: actions/cache/save@v4
         with:
           # 键含 run_id 永远唯一，每次成功构建都保存新代；旧代由 cache-rollover 清理
@@ -532,7 +532,7 @@ jobs:
             - 百里（MT7986A）无 factory 镜像：首次刷入需用 U-Boot 刷写 bl2/fip/gpt 后引导，系统内升级选 sysupgrade.itb
             - 刷机 / 救砖完整教程：[刷机救砖教程](${{ github.server_url }}/${{ github.repository }}/blob/main/Docs/刷机救砖教程.md)
             - Config-*.txt：本次编译的完整 .config 配置，便于复现或二次定制
-            - Packages-*.txt：外部插件（OpenClash 等）的仓库、分支与 commit 记录（纯净版无外部插件，无此文件）
+            - Packages-*.txt：Nikki/Mihomo Meta、Argon、DDNSTO 等外部组件的仓库、分支与 commit 记录
             - sha256sums.txt：固件校验文件，刷机前请先校验下载完整性（方法见 README 刷机前必读）
 
             ⚠️ 风险提示
