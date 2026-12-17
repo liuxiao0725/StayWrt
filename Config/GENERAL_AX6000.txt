@@ -121,3 +121,12 @@ CONFIG_PACKAGE_skb_recycler=n
 CONFIG_PACKAGE_luci-app-github-updater=y
 CONFIG_PACKAGE_ca-bundle=y
 
+
+# 常用轻量组件：Nikki（含 Mihomo Meta 内核）、Argon、DDNSTO
+CONFIG_PACKAGE_mihomo-meta=y
+CONFIG_PACKAGE_nikki=y
+CONFIG_PACKAGE_luci-app-nikki=y
+CONFIG_PACKAGE_luci-theme-argon=y
+CONFIG_PACKAGE_luci-app-argon-config=y
+CONFIG_PACKAGE_ddnsto=y
+CONFIG_PACKAGE_luci-app-ddnsto=y
