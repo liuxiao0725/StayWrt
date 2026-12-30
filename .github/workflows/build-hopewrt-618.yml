@@ -1,6 +1,9 @@
 name: Build HopeWrt 6.18 — RE-CP-03
 
 on:
+  push:
+    branches:
+      - hopewrt-6.18
   workflow_dispatch:
     inputs:
       source_ref:
