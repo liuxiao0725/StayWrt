@@ -34,7 +34,9 @@ jobs:
 
       - name: Clone ImmortalWrt
         run: |
-          git clone --depth 1 --branch "${{ inputs.source_ref }}" https://github.com/immortalwrt/immortalwrt.git openwrt
+          SOURCE_REF="${{ inputs.source_ref || 'master' }}"
+          JOBS="${{ inputs.jobs || '2' }}"
+          git clone --depth 1 --branch "$SOURCE_REF" https://github.com/immortalwrt/immortalwrt.git openwrt
           echo "IMMORTALWRT_COMMIT=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_ENV"
           grep -E 'KERNEL_PATCHVER' openwrt/target/linux/mediatek/Makefile
 
@@ -110,14 +112,14 @@ jobs:
       - name: Download sources
         working-directory: openwrt
         run: |
-          make download -j"${{ inputs.jobs }}"
+          make download -j"$JOBS"
           find dl -size -1024c -print -delete
 
       - name: Build
         working-directory: openwrt
         run: |
           set -o pipefail
-          make -j"${{ inputs.jobs }}" V=s 2>&1 | tee ../build.log
+          make -j"$JOBS" V=s 2>&1 | tee ../build.log
 
       - name: Verify and checksum ITB
         if: success()
