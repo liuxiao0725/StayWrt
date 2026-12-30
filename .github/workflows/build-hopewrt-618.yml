@@ -1,0 +1,121 @@
+name: Build HopeWrt 6.18 — RE-CP-03
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: ImmortalWrt branch, tag, or commit
+        required: true
+        default: master
+        type: string
+      jobs:
+        description: Build parallelism
+        required: true
+        default: "2"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl subversion swig time xsltproc libelf-dev ecj fastjar device-tree-compiler
+
+      - name: Clone ImmortalWrt
+        run: |
+          git clone --depth 1 --branch "${{ inputs.source_ref }}" https://github.com/immortalwrt/immortalwrt.git openwrt
+          echo "IMMORTALWRT_COMMIT=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_ENV"
+          grep -E 'KERNEL_PATCHVER' openwrt/target/linux/mediatek/Makefile
+
+      - name: Add Argon feeds and DDNSTO packages
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          cat >> feeds.conf.default <<'EOF'
+          src-git argon https://github.com/jerrykuku/luci-theme-argon.git
+          src-git argon_config https://github.com/jerrykuku/luci-app-argon-config.git
+          EOF
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+          # Import the DDNSTO packages from LinkEase, following the existing
+          # StayWrt approach; fail closed if either package cannot be found.
+          git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
+          git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
+          mkdir -p package/local-ddnsto/ddnsto package/local-ddnsto/luci-app-ddnsto
+          cp -a /tmp/nas-packages/ddnsto/. package/local-ddnsto/ddnsto/
+          cp -a /tmp/nas-packages-luci/luci-app-ddnsto/. package/local-ddnsto/luci-app-ddnsto/
+          test -f package/local-ddnsto/ddnsto/Makefile
+          test -f package/local-ddnsto/luci-app-ddnsto/Makefile
+
+      - name: Configure target and kernel capabilities
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          # Keep the upstream RE-CP-03 DTS/image recipe. Add only generic
+          # kernel capabilities relevant to Honk's eBPF/TC datapath.
+          cat >> target/linux/mediatek/filogic/config-6.18 <<'EOF'
+          CONFIG_BPF=y
+          CONFIG_BPF_SYSCALL=y
+          CONFIG_BPF_JIT=y
+          CONFIG_CGROUPS=y
+          CONFIG_CGROUP_BPF=y
+          CONFIG_NET_CLS_BPF=m
+          CONFIG_NET_ACT_BPF=m
+          CONFIG_NET_SCH_INGRESS=m
+          CONFIG_NET_CLS_ACT=y
+          CONFIG_NETKIT=m
+          CONFIG_NF_TABLES=y
+          CONFIG_NETFILTER_XT_TARGET_TPROXY=m
+          CONFIG_NFT_TPROXY=m
+          EOF
+          cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
+          make defconfig
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
+          grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
+          ./scripts/diffconfig.sh > ../diffconfig.txt
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          make download -j"${{ inputs.jobs }}"
+          find dl -size -1024c -print -delete
+
+      - name: Build
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          make -j"${{ inputs.jobs }}" V=s 2>&1 | tee ../build.log
+
+      - name: Verify and checksum ITB
+        if: success()
+        run: |
+          set -euxo pipefail
+          dir=openwrt/bin/targets/mediatek/filogic
+          image=$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' | head -n1)
+          test -n "$image"
+          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
+          printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
+          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic/linux-6.18*/.config >> "$dir/HOPEWRT-MANIFEST.txt" || true
+
+      - name: Upload firmware and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HopeWrt-RE-CP-03-${{ github.run_number }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
+            diffconfig.txt
+            build.log
