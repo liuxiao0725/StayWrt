@@ -50,11 +50,32 @@ jobs:
           # StayWrt approach; fail closed if either package cannot be found.
           git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
           git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
+          find_package() {
+            repo_dir="$1"
+            package="$2"
+            find "$repo_dir" -type f -name Makefile -print0 |
+              while IFS= read -r -d '' mf; do
+                if [ "$(basename "$(dirname "$mf")")" = "$package" ]; then
+                  dirname "$mf"
+                  break
+                fi
+              done
+          }
+          ddnsto_dir="$(find_package /tmp/nas-packages ddnsto)"
+          luci_dir="$(find_package /tmp/nas-packages-luci luci-app-ddnsto)"
+          test -n "$ddnsto_dir"
+          test -n "$luci_dir"
           mkdir -p package/local-ddnsto/ddnsto package/local-ddnsto/luci-app-ddnsto
-          cp -a /tmp/nas-packages/ddnsto/. package/local-ddnsto/ddnsto/
-          cp -a /tmp/nas-packages-luci/luci-app-ddnsto/. package/local-ddnsto/luci-app-ddnsto/
+          cp -a "$ddnsto_dir"/. package/local-ddnsto/ddnsto/
+          cp -a "$luci_dir"/. package/local-ddnsto/luci-app-ddnsto/
           test -f package/local-ddnsto/ddnsto/Makefile
           test -f package/local-ddnsto/luci-app-ddnsto/Makefile
+
+      - name: Add first-boot defaults
+        working-directory: openwrt
+        run: |
+          mkdir -p files
+          cp -a "$GITHUB_WORKSPACE/files/." files/
 
       - name: Configure target and kernel capabilities
         working-directory: openwrt
