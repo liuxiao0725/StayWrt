@@ -1,0 +1,11 @@
+#!/bin/sh
+# HopeWrt first-boot defaults; no bootloader or partition writes.
+uci -q batch <<'EOF'
+set network.lan.ipaddr='192.168.2.1'
+set network.lan.netmask='255.255.255.0'
+set luci.main.lang='zh_cn'
+set luci.main.mediaurlbase='/luci-static/argon'
+commit network
+commit luci
+EOF
+exit 0
