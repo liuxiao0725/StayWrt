@@ -9,7 +9,7 @@ on:
       source_ref:
         description: ImmortalWrt branch, tag, or commit
         required: true
-        default: master
+        default: b84931d5b1951dbbf320bb0f5d0c0e8dfbba4948
         type: string
       jobs:
         description: Build parallelism
@@ -38,7 +38,7 @@ jobs:
           JOBS: ${{ github.event.inputs.jobs }}
         run: |
           set -euxo pipefail
-          : "${SOURCE_REF:=master}"
+          : "${SOURCE_REF:=b84931d5b1951dbbf320bb0f5d0c0e8dfbba4948}"
           : "${JOBS:=2}"
           case "$JOBS" in
             ''|*[!0-9]*) echo "ERROR: jobs must be a positive integer"; exit 1 ;;
@@ -51,7 +51,11 @@ jobs:
           echo "Using build parallelism: $JOBS"
           echo "SOURCE_REF=$SOURCE_REF" >> "$GITHUB_ENV"
           echo "JOBS=$JOBS" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "$SOURCE_REF" https://github.com/immortalwrt/immortalwrt.git openwrt
+          mkdir openwrt
+          git -C openwrt init
+          git -C openwrt remote add origin https://github.com/immortalwrt/immortalwrt.git
+          git -C openwrt fetch --depth 1 origin "$SOURCE_REF"
+          git -C openwrt checkout --detach FETCH_HEAD
           echo "IMMORTALWRT_COMMIT=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_ENV"
           grep -E 'KERNEL_PATCHVER' openwrt/target/linux/mediatek/Makefile
           if ! grep -Eq 'KERNEL_PATCHVER[[:space:]]*:?=[[:space:]]*6\.18' openwrt/target/linux/mediatek/Makefile; then
@@ -101,6 +105,29 @@ jobs:
           mkdir -p files
           cp -a "$GITHUB_WORKSPACE/files/." files/
 
+      - name: Align RE-CP-03 hardware and image recipe with ImmortalWrt 25.12.2
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          # The board-specific DTS is byte-identical to the official 25.12.2 source.
+          dts=target/linux/mediatek/dts/mt7986a-jdcloud-re-cp-03.dts
+          test "$(git hash-object "$dts")" = "4a9679b43792aa8fc6fd24ab4339e3f3724d78d9"
+          # Match the official RE-CP-03 kernel compression pipeline (gzip).
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('target/linux/mediatek/image/filogic.mk')
+          s = p.read_text()
+          start = s.index('define Device/jdcloud_re-cp-03')
+          end = s.index('endef', start)
+          block = s[start:end]
+          old = 'KERNEL := kernel-bin | libdeflate-gzip'
+          if block.count(old) != 1:
+              raise SystemExit('Expected exactly one RE-CP-03 libdeflate-gzip recipe line')
+          block = block.replace(old, 'KERNEL := kernel-bin | gzip', 1)
+          p.write_text(s[:start] + block + s[end:])
+          PY
+          grep -A18 '^define Device/jdcloud_re-cp-03' target/linux/mediatek/image/filogic.mk | grep -F 'KERNEL := kernel-bin | gzip'
+
       - name: Configure target and kernel capabilities
         working-directory: openwrt
         run: |
@@ -117,7 +144,7 @@ jobs:
           CONFIG_NET_ACT_BPF=m
           CONFIG_NET_SCH_INGRESS=m
           CONFIG_NET_CLS_ACT=y
-          CONFIG_NETKIT=m
+          CONFIG_NETKIT=y
           CONFIG_NF_TABLES=y
           CONFIG_NETFILTER_XT_TARGET_TPROXY=m
           CONFIG_NFT_TPROXY=m
@@ -146,6 +173,49 @@ jobs:
         run: |
           set -euxo pipefail
           dir=openwrt/bin/targets/mediatek/filogic
+          kernel_config=$(find openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic -path '*/linux-6.18*/.config' -type f | head -n1)
+          test -n "$kernel_config"
+          grep -q '^CONFIG_BPF_SYSCALL=y -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' | head -n1)
+          test -n "$image"
+          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
+          printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
+          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic/linux-6.18*/.config >> "$dir/HOPEWRT-MANIFEST.txt" || true
+
+      - name: Upload firmware and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HopeWrt-RE-CP-03-${{ github.run_number }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
+            diffconfig.txt
+            build.log
+ "$kernel_config"
+          grep -q '^CONFIG_NETKIT=y -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' | head -n1)
+          test -n "$image"
+          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
+          printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
+          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic/linux-6.18*/.config >> "$dir/HOPEWRT-MANIFEST.txt" || true
+
+      - name: Upload firmware and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HopeWrt-RE-CP-03-${{ github.run_number }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
+            diffconfig.txt
+            build.log
+ "$kernel_config"
+          echo "Verified kernel config: $kernel_config"
           image=$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' | head -n1)
           test -n "$image"
           sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
