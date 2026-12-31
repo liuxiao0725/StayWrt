@@ -105,28 +105,16 @@ jobs:
           mkdir -p files
           cp -a "$GITHUB_WORKSPACE/files/." files/
 
-      - name: Align RE-CP-03 hardware and image recipe with ImmortalWrt 25.12.2
+      - name: Verify RE-CP-03 hardware and preserve upstream image recipe
         working-directory: openwrt
         run: |
           set -euxo pipefail
-          # The board-specific DTS is byte-identical to the official 25.12.2 source.
+          # The board-specific DTS is byte-identical to the known-good official 25.12.2 source.
           dts=target/linux/mediatek/dts/mt7986a-jdcloud-re-cp-03.dts
           test "$(git hash-object "$dts")" = "4a9679b43792aa8fc6fd24ab4339e3f3724d78d9"
-          # Match the official RE-CP-03 kernel compression pipeline (gzip).
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('target/linux/mediatek/image/filogic.mk')
-          s = p.read_text()
-          start = s.index('define Device/jdcloud_re-cp-03')
-          end = s.index('endef', start)
-          block = s[start:end]
-          old = 'KERNEL := kernel-bin | libdeflate-gzip'
-          if block.count(old) != 1:
-              raise SystemExit('Expected exactly one RE-CP-03 libdeflate-gzip recipe line')
-          block = block.replace(old, 'KERNEL := kernel-bin | gzip', 1)
-          p.write_text(s[:start] + block + s[end:])
-          PY
-          grep -A18 '^define Device/jdcloud_re-cp-03' target/linux/mediatek/image/filogic.mk | grep -F 'KERNEL := kernel-bin | gzip'
+          # Keep the source branch's native libdeflate-gzip Build step.
+          # Replacing it with "gzip" is invalid: this tree does not define Build/gzip.
+          grep -A18 '^define Device/jdcloud_re-cp-03' target/linux/mediatek/image/filogic.mk | grep -F 'KERNEL := kernel-bin | libdeflate-gzip'
 
       - name: Configure target and kernel capabilities
         working-directory: openwrt
