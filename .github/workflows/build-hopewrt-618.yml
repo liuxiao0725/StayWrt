@@ -173,14 +173,15 @@ jobs:
         run: |
           set -euxo pipefail
           dir=openwrt/bin/targets/mediatek/filogic
-          kernel_config=$(find openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic -path '*/linux-6.18*/.config' -type f | head -n1)
+          kernel_config="$(find openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic -path '*/linux-6.18*/.config' -type f -print -quit)"
           test -n "$kernel_config"
-          grep -q '^CONFIG_BPF_SYSCALL=y -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' | head -n1)
+          grep -q '^CONFIG_BPF_SYSCALL=y$' "$kernel_config"
+          grep -q '^CONFIG_NETKIT=y$' "$kernel_config"
+          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
           test -n "$image"
           sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
           printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic/linux-6.18*/.config >> "$dir/HOPEWRT-MANIFEST.txt" || true
-
+          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
       - name: Upload firmware and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
