@@ -36,3 +36,5 @@ CONFIG_PACKAGE_fdisk=y
 CONFIG_PACKAGE_kmod-tun=y
 
 # Honk is installed separately; no competing proxy suite is included.
+
+# Kernel-only Honk features (BPF/NETKIT) are enforced in the 6.18 kernel config fragment.
