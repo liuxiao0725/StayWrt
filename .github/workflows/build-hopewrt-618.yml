@@ -174,121 +174,38 @@ jobs:
           set -euxo pipefail
           dir=openwrt/bin/targets/mediatek/filogic
           kernel_build_dir=openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic
-          kernel_config=""
-          # Only inspect the actual target kernel config. The previous recursive
-          # search could select bpf-headers/linux-6.18*/.config instead.
-          for candidate in "$kernel_build_dir"/linux-6.18*/.config; do
-            if [ -f "$candidate" ]; then
-              kernel_config="$candidate"
-              break
-            fi
-          done
+          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
+          test -n "$image"
+          test -s "$image"
+          kernel_config="$(find "$kernel_build_dir" -type f -path '*/linux-6.18*/.config' -print -quit)"
           if [ -z "$kernel_config" ]; then
             echo "ERROR: target Linux 6.18 kernel .config was not found"
-            find "$kernel_build_dir" -maxdepth 3 -name .config -type f -print
+            find "$kernel_build_dir" -maxdepth 4 -name .config -type f -print
             exit 1
           fi
           echo "Using target kernel config: $kernel_config"
-          echo "---- Effective required kernel options ----"
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY)=|# CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY) is not set)' "$kernel_config" || true
           cp "$kernel_config" kernel.config.txt
-          grep -q '^CONFIG_BPF_SYSCALL=y
-          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
-          test -n "$image"
+          for option in CONFIG_BPF CONFIG_BPF_SYSCALL CONFIG_BPF_JIT CONFIG_CGROUPS CONFIG_CGROUP_BPF CONFIG_NETKIT; do
+            if ! grep -qx "${option}=y" "$kernel_config"; then
+              echo "ERROR: required kernel option ${option}=y is missing"
+              grep -E "^${option}=|^# ${option} " "$kernel_config" || true
+              exit 1
+            fi
+          done
+          for option in CONFIG_NET_CLS_BPF CONFIG_NET_ACT_BPF CONFIG_NET_SCH_INGRESS; do
+            if ! grep -Eq "^${option}=(y|m)$" "$kernel_config"; then
+              echo "ERROR: required kernel option ${option} is missing"
+              grep -E "^${option}=|^# ${option} " "$kernel_config" || true
+              exit 1
+            fi
+          done
           sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\\nCommit: %s\\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
-
-      - name: Upload firmware and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: HopeWrt-RE-CP-03-${{ github.run_number }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
-            kernel.config.txt
-            diffconfig.txt
-            build.log
- "$kernel_config" || { echo "ERROR: BPF_SYSCALL missing"; exit 1; }
-          grep -q '^CONFIG_BPF_JIT=y
-          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
-          test -n "$image"
-          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\\nCommit: %s\\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          cp "$kernel_config" kernel.config.txt
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
-
-      - name: Upload firmware and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: HopeWrt-RE-CP-03-${{ github.run_number }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
-            kernel.config.txt
-            diffconfig.txt
-            build.log
- "$kernel_config" || { echo "ERROR: BPF_JIT missing"; exit 1; }
-          grep -q '^CONFIG_CGROUP_BPF=y
-          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
-          test -n "$image"
-          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\\nCommit: %s\\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          cp "$kernel_config" kernel.config.txt
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
-
-      - name: Upload firmware and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: HopeWrt-RE-CP-03-${{ github.run_number }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
-            kernel.config.txt
-            diffconfig.txt
-            build.log
- "$kernel_config" || { echo "ERROR: CGROUP_BPF missing"; exit 1; }
-          grep -q '^CONFIG_NETKIT=y
-          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
-          test -n "$image"
-          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\\nCommit: %s\\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          cp "$kernel_config" kernel.config.txt
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
-
-      - name: Upload firmware and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: HopeWrt-RE-CP-03-${{ github.run_number }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
-            kernel.config.txt
-            diffconfig.txt
-            build.log
- "$kernel_config" || { echo "ERROR: NETKIT missing"; exit 1; }
-          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
-          test -n "$image"
-          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\\nCommit: %s\\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          cp "$kernel_config" kernel.config.txt
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
+          {
+            printf 'Image: %s\n' "$image"
+            printf 'ImmortalWrt commit: %s\n' "$IMMORTALWRT_COMMIT"
+            printf 'Kernel config: %s\n' "$kernel_config"
+            grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" || true
+          } > "$dir/HOPEWRT-MANIFEST.txt"
 
       - name: Upload firmware and diagnostics
         if: always()
