@@ -25,3 +25,5 @@ This repository is a GitHub Actions build scaffold for JDCloud 百里 / RE-CP-03
 - `luci-i18n-base-zh-cn`, `luci-i18n-firewall-zh-cn`
 
 If the DDNSTO packages are no longer present at the paths searched by the workflow, the workflow fails rather than silently omitting them.
+
+The HopeWrt 6.18 workflow normalizes existing kernel config entries in-place so explicit upstream `# CONFIG_... is not set` defaults cannot override required BPF/NETKIT settings.
