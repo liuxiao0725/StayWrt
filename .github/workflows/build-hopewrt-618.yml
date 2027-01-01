@@ -126,7 +126,7 @@ jobs:
             elif grep -q "^${option}=" "$file"; then
               sed -i "s/^${option}=.*/${option}=${value}/" "$file"
             else
-              printf '%s=%s\\n' "$option" "$value" >> "$file"
+              printf '%s=%s\n' "$option" "$value" >> "$file"
             fi
           }
           kernel_fragment=target/linux/generic/config-6.18
