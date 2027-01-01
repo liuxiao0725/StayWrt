@@ -114,41 +114,44 @@ jobs:
         working-directory: openwrt
         run: |
           set -euxo pipefail
-          # Put the required options in the generic 6.18 fragment. The
-          # previous target-specific append was not surviving the kernel's
-          # generic/target config merge on this source revision.
-          cat >> target/linux/generic/config-6.18 <<'EOF'
-          CONFIG_BPF=y
-          CONFIG_BPF_SYSCALL=y
-          CONFIG_BPF_JIT=y
-          CONFIG_CGROUPS=y
-          CONFIG_CGROUP_BPF=y
-          CONFIG_NET_CLS_BPF=m
-          CONFIG_NET_ACT_BPF=m
-          CONFIG_NET_SCH_INGRESS=m
-          CONFIG_NET_CLS_ACT=y
-          CONFIG_NETKIT=y
-          CONFIG_NF_TABLES=y
-          CONFIG_NETFILTER_XT_TARGET_TPROXY=m
-          CONFIG_NFT_TPROXY=m
-          EOF
-          # Keep a target-local copy too, so the RE-CP-03 target explicitly
-          # documents the same requirements.
-          cat >> target/linux/mediatek/filogic/config-6.18 <<'EOF'
-          CONFIG_BPF=y
-          CONFIG_BPF_SYSCALL=y
-          CONFIG_BPF_JIT=y
-          CONFIG_CGROUPS=y
-          CONFIG_CGROUP_BPF=y
-          CONFIG_NET_CLS_BPF=m
-          CONFIG_NET_ACT_BPF=m
-          CONFIG_NET_SCH_INGRESS=m
-          CONFIG_NET_CLS_ACT=y
-          CONFIG_NETKIT=y
-          CONFIG_NF_TABLES=y
-          CONFIG_NETFILTER_XT_TARGET_TPROXY=m
-          CONFIG_NFT_TPROXY=m
-          EOF
+          # Set kernel options in-place. The upstream generic fragment already
+          # contains explicit "not set" entries; appending duplicate symbols
+          # leaves Kconfig with conflicting values (NETKIT was the blocker).
+          set_kernel_option() {
+            file="$1"
+            option="$2"
+            value="$3"
+            if grep -q "^# ${option} is not set$" "$file"; then
+              sed -i "s/^# ${option} is not set$/${option}=${value}/" "$file"
+            elif grep -q "^${option}=" "$file"; then
+              sed -i "s/^${option}=.*/${option}=${value}/" "$file"
+            else
+              printf '%s=%s\\n' "$option" "$value" >> "$file"
+            fi
+          }
+          kernel_fragment=target/linux/generic/config-6.18
+          set_kernel_option "$kernel_fragment" CONFIG_BPF y
+          set_kernel_option "$kernel_fragment" CONFIG_BPF_SYSCALL y
+          set_kernel_option "$kernel_fragment" CONFIG_BPF_JIT y
+          set_kernel_option "$kernel_fragment" CONFIG_CGROUPS y
+          set_kernel_option "$kernel_fragment" CONFIG_CGROUP_BPF y
+          set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_BPF m
+          set_kernel_option "$kernel_fragment" CONFIG_NET_ACT_BPF m
+          set_kernel_option "$kernel_fragment" CONFIG_NET_SCH_INGRESS m
+          set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_ACT y
+          set_kernel_option "$kernel_fragment" CONFIG_NETKIT y
+          set_kernel_option "$kernel_fragment" CONFIG_NF_TABLES y
+          set_kernel_option "$kernel_fragment" CONFIG_NETFILTER_XT_TARGET_TPROXY m
+          set_kernel_option "$kernel_fragment" CONFIG_NFT_TPROXY m
+          # Fail early if the fragment still contains conflicting or missing values.
+          for spec in \
+            CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y \
+            CONFIG_CGROUPS=y CONFIG_CGROUP_BPF=y CONFIG_NET_CLS_ACT=y \
+            CONFIG_NETKIT=y CONFIG_NET_CLS_BPF=m CONFIG_NET_ACT_BPF=m \
+            CONFIG_NET_SCH_INGRESS=m CONFIG_NF_TABLES=y \
+            CONFIG_NETFILTER_XT_TARGET_TPROXY=m CONFIG_NFT_TPROXY=m; do
+            grep -qx "$spec" "$kernel_fragment"
+          done
           cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
           make defconfig
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
