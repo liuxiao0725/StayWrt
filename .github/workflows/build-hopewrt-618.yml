@@ -137,6 +137,56 @@ jobs:
           CONFIG_NETFILTER_XT_TARGET_TPROXY=m
           CONFIG_NFT_TPROXY=m
           EOF
+          # NETKIT was not retained from the target-specific fragment by this
+          # kernel config merge. Add it to the generic 6.18 fragment as well.
+          grep -q '^CONFIG_NETKIT=y          cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
+          make defconfig
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
+          grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
+          ./scripts/diffconfig.sh > ../diffconfig.txt
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          make download -j"$JOBS"
+          find dl -size -1024c -print -delete
+
+      - name: Build
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          make -j"$JOBS" V=s 2>&1 | tee ../build.log
+
+      - name: Verify and checksum ITB
+        if: success()
+        run: |
+          set -euxo pipefail
+          dir=openwrt/bin/targets/mediatek/filogic
+          kernel_config="$(find openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic -path '*/linux-6.18*/.config' -type f -print -quit)"
+          test -n "$kernel_config"
+          grep -q '^CONFIG_BPF_SYSCALL=y$' "$kernel_config"
+          grep -q '^CONFIG_NETKIT=y$' "$kernel_config"
+          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
+          test -n "$image"
+          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
+          printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
+          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
+      - name: Upload firmware and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HopeWrt-RE-CP-03-${{ github.run_number }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
+            diffconfig.txt
+            build.log
+ target/linux/generic/config-6.18 || \
+            printf '\nCONFIG_NETKIT=y\n' >> target/linux/generic/config-6.18
           cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
           make defconfig
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
