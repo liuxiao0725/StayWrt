@@ -73,9 +73,6 @@ jobs:
           EOF
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-
-          # Import the DDNSTO packages from LinkEase, following the existing
-          # StayWrt approach; fail closed if either package cannot be found.
           git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
           git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
           find_package() {
@@ -109,19 +106,14 @@ jobs:
         working-directory: openwrt
         run: |
           set -euxo pipefail
-          # The board-specific DTS is byte-identical to the known-good official 25.12.2 source.
           dts=target/linux/mediatek/dts/mt7986a-jdcloud-re-cp-03.dts
           test "$(git hash-object "$dts")" = "4a9679b43792aa8fc6fd24ab4339e3f3724d78d9"
-          # Keep the source branch's native libdeflate-gzip Build step.
-          # Replacing it with "gzip" is invalid: this tree does not define Build/gzip.
           grep -A18 '^define Device/jdcloud_re-cp-03' target/linux/mediatek/image/filogic.mk | grep -F 'KERNEL := kernel-bin | libdeflate-gzip'
 
       - name: Configure target and kernel capabilities
         working-directory: openwrt
         run: |
           set -euxo pipefail
-          # Keep the upstream RE-CP-03 DTS/image recipe. Configure Honk's
-          # eBPF/TC capabilities in the active MediaTek 6.18 kernel fragment.
           cat >> target/linux/mediatek/filogic/config-6.18 <<'EOF'
           CONFIG_BPF=y
           CONFIG_BPF_SYSCALL=y
@@ -168,56 +160,9 @@ jobs:
           image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
           test -n "$image"
           sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
+          printf 'Image: %s\\nCommit: %s\\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
           grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
-      - name: Upload firmware and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: HopeWrt-RE-CP-03-${{ github.run_number }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
-            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
-            diffconfig.txt
-            build.log
- target/linux/generic/config-6.18 || \
-            printf '\nCONFIG_NETKIT=y\n' >> target/linux/generic/config-6.18
-          cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
-          make defconfig
-          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
-          grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
-          ./scripts/diffconfig.sh > ../diffconfig.txt
 
-      - name: Download sources
-        working-directory: openwrt
-        run: |
-          set -euxo pipefail
-          make download -j"$JOBS"
-          find dl -size -1024c -print -delete
-
-      - name: Build
-        working-directory: openwrt
-        run: |
-          set -o pipefail
-          make -j"$JOBS" V=s 2>&1 | tee ../build.log
-
-      - name: Verify and checksum ITB
-        if: success()
-        run: |
-          set -euxo pipefail
-          dir=openwrt/bin/targets/mediatek/filogic
-          kernel_config="$(find openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic -path '*/linux-6.18*/.config' -type f -print -quit)"
-          test -n "$kernel_config"
-          grep -q '^CONFIG_BPF_SYSCALL=y$' "$kernel_config"
-          grep -q '^CONFIG_NETKIT=y$' "$kernel_config"
-          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
-          test -n "$image"
-          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
-          printf 'Image: %s\nCommit: %s\n' "$image" "$IMMORTALWRT_COMMIT" > "$dir/HOPEWRT-MANIFEST.txt"
-          grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" >> "$dir/HOPEWRT-MANIFEST.txt"
       - name: Upload firmware and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
