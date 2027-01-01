@@ -177,14 +177,14 @@ jobs:
           image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
           test -n "$image"
           test -s "$image"
-          kernel_config="$(find "$kernel_build_dir" -type f -path '*/linux-6.18*/.config' -print -quit)"
+          kernel_config="$(find "$kernel_build_dir" -path '*/linux-6.18*/.config' -print -quit)"
           if [ -z "$kernel_config" ]; then
             echo "ERROR: target Linux 6.18 kernel .config was not found"
-            find "$kernel_build_dir" -maxdepth 4 -name .config -type f -print
+            find "$kernel_build_dir" -maxdepth 4 -name .config -print
             exit 1
           fi
           echo "Using target kernel config: $kernel_config"
-          cp "$kernel_config" kernel.config.txt
+          cp -L "$kernel_config" kernel.config.txt
           for option in CONFIG_BPF CONFIG_BPF_SYSCALL CONFIG_BPF_JIT CONFIG_CGROUPS CONFIG_CGROUP_BPF CONFIG_NETKIT; do
             if ! grep -qx "${option}=y" "$kernel_config"; then
               echo "ERROR: required kernel option ${option}=y is missing"
