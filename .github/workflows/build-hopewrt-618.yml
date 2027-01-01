@@ -120,8 +120,8 @@ jobs:
         working-directory: openwrt
         run: |
           set -euxo pipefail
-          # Keep the upstream RE-CP-03 DTS/image recipe. Add only generic
-          # kernel capabilities relevant to Honk's eBPF/TC datapath.
+          # Keep the upstream RE-CP-03 DTS/image recipe. Configure Honk's
+          # eBPF/TC capabilities in the active MediaTek 6.18 kernel fragment.
           cat >> target/linux/mediatek/filogic/config-6.18 <<'EOF'
           CONFIG_BPF=y
           CONFIG_BPF_SYSCALL=y
@@ -137,9 +137,7 @@ jobs:
           CONFIG_NETFILTER_XT_TARGET_TPROXY=m
           CONFIG_NFT_TPROXY=m
           EOF
-          # NETKIT was not retained from the target-specific fragment by this
-          # kernel config merge. Add it to the generic 6.18 fragment as well.
-          grep -q '^CONFIG_NETKIT=y          cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
+          cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
           make defconfig
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
           grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
