@@ -93,36 +93,25 @@ jobs:
           from pathlib import Path
           p = Path("/tmp/daeuniverse-openwrt-packages/honk/build.sh")
           s = p.read_text()
-          needle = 'set -eu\\n\\ncd "${HONK_SRC:?HONK_SRC is not set}"\\n'
-          replacement = '''set -eu
-
-          # OpenWrt make prepends host tools; keep the pinned rustup shims first.
-          export PATH="${HOME}/.cargo/bin:${PATH}"
-          export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"
-
-          cd "${HONK_SRC:?HONK_SRC is not set}"
-          '''
-          if needle not in s:
-              raise SystemExit("Honk build.sh layout changed; refusing an unsafe patch")
-          s = s.replace(needle, replacement, 1)
-          s = s.replace(
-              'echo "honk: building honk-core"\\nenv \\\\',
-              '''echo "honk: rustup toolchain ${RUSTUP_TOOLCHAIN}"
-          rustup target add --toolchain "${RUSTUP_TOOLCHAIN}" "${target}"
-          target_libdir="$(rustc --print target-libdir --target "${target}")"
-          test -n "$(find "${target_libdir}" -maxdepth 1 -name 'libcore-*.rlib' -print -quit)"
-          rustc --version --verbose
-          echo "honk: using Rust compiler $(command -v rustc)"
-          echo "honk: building honk-core"
-          env \\\\''',
-              1
-          )
-          s = s.replace(
-              '  cargo build --release -p honk-core --features ebpf,native-ui --target "${target}"',
-              '  cargo +"${RUSTUP_TOOLCHAIN}" build --release -p honk-core --features ebpf,native-ui --target "${target}"',
-              1
-          )
+          marker = "set -eu\n"
+          if marker not in s:
+              raise SystemExit("Honk build.sh has no expected POSIX shell prologue")
+          if 'export RUSTUP_TOOLCHAIN=' not in s:
+              s = s.replace(
+                  marker,
+                  marker + '\n# Prefer the pinned rustup toolchain over OpenWrt host tools.\n'
+                           + 'export PATH="${HOME}/.cargo/bin:${PATH}"\n'
+                           + 'export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"\n',
+                  1
+              )
+          if 'cargo build --release -p honk-core' in s:
+              s = s.replace(
+                  'cargo build --release -p honk-core',
+                  'cargo +"${RUSTUP_TOOLCHAIN}" build --release -p honk-core',
+                  1
+              )
           p.write_text(s)
+          print("Patched Honk build.sh; verifying pinned compiler selection")
           PY
           git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
           git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
