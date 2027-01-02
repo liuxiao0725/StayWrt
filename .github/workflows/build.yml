@@ -86,6 +86,44 @@ jobs:
           git clone --branch v0.1.0-beta.8 https://github.com/daeuniverse/honk.git /tmp/daeuniverse-openwrt-packages/honk/src
           test -f /tmp/daeuniverse-openwrt-packages/honk/src/Cargo.toml
           test -f /tmp/daeuniverse-openwrt-packages/honk/src/.github/ci/pins.env
+          # OpenWrt's package build prepends staging_dir/host/bin to PATH.
+          # Patch Honk's build helper so rustup's pinned compiler takes priority,
+          # and install/verify the target stdlib in that exact toolchain at build time.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/tmp/daeuniverse-openwrt-packages/honk/build.sh")
+          s = p.read_text()
+          needle = 'set -eu\\n\\ncd "${HONK_SRC:?HONK_SRC is not set}"\\n'
+          replacement = '''set -eu
+
+          # OpenWrt make prepends host tools; keep the pinned rustup shims first.
+          export PATH="${HOME}/.cargo/bin:${PATH}"
+          export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"
+
+          cd "${HONK_SRC:?HONK_SRC is not set}"
+          '''
+          if needle not in s:
+              raise SystemExit("Honk build.sh layout changed; refusing an unsafe patch")
+          s = s.replace(needle, replacement, 1)
+          s = s.replace(
+              'echo "honk: building honk-core"\\nenv \\\\',
+              '''echo "honk: rustup toolchain ${RUSTUP_TOOLCHAIN}"
+          rustup target add --toolchain "${RUSTUP_TOOLCHAIN}" "${target}"
+          target_libdir="$(rustc --print target-libdir --target "${target}")"
+          test -n "$(find "${target_libdir}" -maxdepth 1 -name 'libcore-*.rlib' -print -quit)"
+          rustc --version --verbose
+          echo "honk: using Rust compiler $(command -v rustc)"
+          echo "honk: building honk-core"
+          env \\\\''',
+              1
+          )
+          s = s.replace(
+              '  cargo build --release -p honk-core --features ebpf,native-ui --target "${target}"',
+              '  cargo +"${RUSTUP_TOOLCHAIN}" build --release -p honk-core --features ebpf,native-ui --target "${target}"',
+              1
+          )
+          p.write_text(s)
+          PY
           git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
           git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
           find_package() {
