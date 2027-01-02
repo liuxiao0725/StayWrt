@@ -34,7 +34,8 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang llvm libbpf-dev pkg-config cmake libclang-dev zstd flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl subversion swig time xsltproc libelf-dev ecj fastjar device-tree-compiler
+          sudo apt-get install -y build-essential clang llvm libbpf-dev pkg-config cmake libclang-dev zstd flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl subversion swig time xsltproc libelf-dev dwarves ecj fastjar device-tree-compiler
+          pahole --version
 
       - name: Clone ImmortalWrt
         env:
@@ -191,7 +192,15 @@ jobs:
             file="$1"
             option="$2"
             value="$3"
-            if grep -q "^# ${option} is not set$" "$file"; then
+            if [ "$value" = n ]; then
+              if grep -q "^# ${option} is not set$" "$file"; then
+                return
+              elif grep -q "^${option}=" "$file"; then
+                sed -i "s/^${option}=.*/# ${option} is not set/" "$file"
+              else
+                printf '# %s is not set\n' "$option" >> "$file"
+              fi
+            elif grep -q "^# ${option} is not set$" "$file"; then
               sed -i "s/^# ${option} is not set$/${option}=${value}/" "$file"
             elif grep -q "^${option}=" "$file"; then
               sed -i "s/^${option}=.*/${option}=${value}/" "$file"
@@ -199,11 +208,16 @@ jobs:
               printf '%s=%s\n' "$option" "$value" >> "$file"
             fi
           }
-          kernel_fragment=target/linux/generic/config-6.18
-          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO y
-          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_DWARF5 y
-          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_BTF y
-          set_kernel_option "$kernel_fragment" CONFIG_BPF y
+          # Apply the required options to both generic and MediaTek fragments.
+          # The target-specific fragment is merged later and must not undo BTF.
+          for kernel_fragment in target/linux/generic/config-6.18 target/linux/mediatek/filogic/config-6.18; do
+            set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO y
+            set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_REDUCED n
+            set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_SPLIT n
+            set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT n
+            set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_DWARF5 y
+            set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_BTF y
+            set_kernel_option "$kernel_fragment" CONFIG_BPF y
           set_kernel_option "$kernel_fragment" CONFIG_BPF_SYSCALL y
           set_kernel_option "$kernel_fragment" CONFIG_BPF_JIT y
           set_kernel_option "$kernel_fragment" CONFIG_CGROUPS y
@@ -217,14 +231,16 @@ jobs:
           set_kernel_option "$kernel_fragment" CONFIG_NETFILTER_XT_TARGET_TPROXY m
           set_kernel_option "$kernel_fragment" CONFIG_NFT_TPROXY m
           # Fail early if the fragment still contains conflicting or missing values.
-          for spec in \
-            CONFIG_DEBUG_INFO=y CONFIG_DEBUG_INFO_DWARF5=y CONFIG_DEBUG_INFO_BTF=y \
-            CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y \
-            CONFIG_CGROUPS=y CONFIG_CGROUP_BPF=y CONFIG_NET_CLS_ACT=y \
-            CONFIG_NETKIT=y CONFIG_NET_CLS_BPF=m CONFIG_NET_ACT_BPF=m \
-            CONFIG_NET_SCH_INGRESS=m CONFIG_NF_TABLES=y \
-            CONFIG_NETFILTER_XT_TARGET_TPROXY=m CONFIG_NFT_TPROXY=m; do
-            grep -qx "$spec" "$kernel_fragment"
+          for kernel_fragment in target/linux/generic/config-6.18 target/linux/mediatek/filogic/config-6.18; do
+            for spec in \
+              CONFIG_DEBUG_INFO=y CONFIG_DEBUG_INFO_DWARF5=y CONFIG_DEBUG_INFO_BTF=y \
+              CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y \
+              CONFIG_CGROUPS=y CONFIG_CGROUP_BPF=y CONFIG_NET_CLS_ACT=y \
+              CONFIG_NETKIT=y CONFIG_NET_CLS_BPF=m CONFIG_NET_ACT_BPF=m \
+              CONFIG_NET_SCH_INGRESS=m CONFIG_NF_TABLES=y \
+              CONFIG_NETFILTER_XT_TARGET_TPROXY=m CONFIG_NFT_TPROXY=m; do
+              grep -qx "$spec" "$kernel_fragment"
+            done
           done
           cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
           make defconfig
@@ -310,7 +326,7 @@ jobs:
             openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
             openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
             openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
-            openwrt/bin/packages/mediatek_filogic/**/*.apk
+            openwrt/bin/packages/aarch64_cortex-a53/**/*.apk
             kernel.config.txt
             diffconfig.txt
             build.log
