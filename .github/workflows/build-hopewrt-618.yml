@@ -1,0 +1,276 @@
+name: Build HopeWrt 6.18 — RE-CP-03
+
+concurrency:
+  group: hopewrt-618-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - hopewrt-6.18
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: ImmortalWrt branch, tag, or commit
+        required: true
+        default: b84931d5b1951dbbf320bb0f5d0c0e8dfbba4948
+        type: string
+      jobs:
+        description: Build parallelism
+        required: true
+        default: "2"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang llvm libbpf-dev pkg-config cmake libclang-dev zstd flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl subversion swig time xsltproc libelf-dev ecj fastjar device-tree-compiler
+
+      - name: Clone ImmortalWrt
+        env:
+          SOURCE_REF: ${{ github.event.inputs.source_ref }}
+          JOBS: ${{ github.event.inputs.jobs }}
+        run: |
+          set -euxo pipefail
+          : "${SOURCE_REF:=b84931d5b1951dbbf320bb0f5d0c0e8dfbba4948}"
+          : "${JOBS:=2}"
+          case "$JOBS" in
+            ''|*[!0-9]*) echo "ERROR: jobs must be a positive integer"; exit 1 ;;
+          esac
+          if [ "$JOBS" -lt 1 ] || [ "$JOBS" -gt 16 ]; then
+            echo "ERROR: jobs must be between 1 and 16"
+            exit 1
+          fi
+          echo "Using ImmortalWrt ref: $SOURCE_REF"
+          echo "Using build parallelism: $JOBS"
+          echo "SOURCE_REF=$SOURCE_REF" >> "$GITHUB_ENV"
+          echo "JOBS=$JOBS" >> "$GITHUB_ENV"
+          mkdir openwrt
+          git -C openwrt init
+          git -C openwrt remote add origin https://github.com/immortalwrt/immortalwrt.git
+          git -C openwrt fetch --depth 1 origin "$SOURCE_REF"
+          git -C openwrt checkout --detach FETCH_HEAD
+          echo "IMMORTALWRT_COMMIT=$(git -C openwrt rev-parse HEAD)" >> "$GITHUB_ENV"
+          grep -E 'KERNEL_PATCHVER' openwrt/target/linux/mediatek/Makefile
+          if ! grep -Eq 'KERNEL_PATCHVER[[:space:]]*:?=[[:space:]]*6\.18' openwrt/target/linux/mediatek/Makefile; then
+            echo "ERROR: selected ImmortalWrt ref does not configure Linux 6.18 for MediaTek"
+            exit 1
+          fi
+
+      - name: Add Carbon, Honk and DDNSTO packages
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          cat >> feeds.conf.default <<'EOF'
+          src-git carbon https://github.com/mrjoechen/luci-theme-carbon.git
+          src-link daeuniverse /tmp/daeuniverse-openwrt-packages
+          EOF
+          git clone --depth 1 https://github.com/daeuniverse/openwrt-packages.git /tmp/daeuniverse-openwrt-packages
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          ./scripts/feeds install -p carbon luci-theme-carbon
+          ./scripts/feeds install -p daeuniverse honk luci-app-honk vmlinux-btf-builtin
+          git clone --branch v0.1.0-beta.8 https://github.com/daeuniverse/honk.git /tmp/daeuniverse-openwrt-packages/honk/src
+          test -f /tmp/daeuniverse-openwrt-packages/honk/src/Cargo.toml
+          test -f /tmp/daeuniverse-openwrt-packages/honk/src/.github/ci/pins.env
+          git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
+          git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
+          find_package() {
+            repo_dir="$1"
+            package="$2"
+            find "$repo_dir" -type f -name Makefile -print0 |
+              while IFS= read -r -d '' mf; do
+                if [ "$(basename "$(dirname "$mf")")" = "$package" ]; then
+                  dirname "$mf"
+                  break
+                fi
+              done
+          }
+          ddnsto_dir="$(find_package /tmp/nas-packages ddnsto)"
+          luci_dir="$(find_package /tmp/nas-packages-luci luci-app-ddnsto)"
+          test -n "$ddnsto_dir"
+          test -n "$luci_dir"
+          mkdir -p package/local-ddnsto/ddnsto package/local-ddnsto/luci-app-ddnsto
+          cp -a "$ddnsto_dir"/. package/local-ddnsto/ddnsto/
+          cp -a "$luci_dir"/. package/local-ddnsto/luci-app-ddnsto/
+          test -f package/local-ddnsto/ddnsto/Makefile
+          test -f package/local-ddnsto/luci-app-ddnsto/Makefile
+
+      - name: Install pinned Honk Rust toolchains and eBPF linker
+        working-directory: /tmp/daeuniverse-openwrt-packages/honk/src
+        run: |
+          set -euxo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          stable="$(grep -oP '^channel\s*=\s*"\K[^"]+' rust-toolchain.toml)"
+          ebpf="$(grep -oP '^channel\s*=\s*"\K[^"]+' crates/honk-ebpf/rust-toolchain.toml)"
+          rustup toolchain install "$stable" --profile minimal --component rustfmt --component clippy
+          rustup target add --toolchain "$stable" aarch64-unknown-linux-musl
+          rustup toolchain install "$ebpf" --profile minimal --component rust-src --component llvm-tools
+          source .github/ci/pins.env
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bpf-linker.tar.zst" \
+            "https://github.com/aya-rs/bpf-linker/releases/download/v${BPF_LINKER_VERSION}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          echo "${BPF_LINKER_SHA256}  $RUNNER_TEMP/bpf-linker.tar.zst" | sha256sum -c -
+          zstd -dc "$RUNNER_TEMP/bpf-linker.tar.zst" | tar -xf - -C "$HOME/.cargo/bin" bpf-linker
+          bpf-linker --version
+      - name: Add first-boot defaults
+        working-directory: openwrt
+        run: |
+          mkdir -p files
+          cp -a "$GITHUB_WORKSPACE/files/." files/
+
+      - name: Verify RE-CP-03 hardware and preserve upstream image recipe
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          dts=target/linux/mediatek/dts/mt7986a-jdcloud-re-cp-03.dts
+          test "$(git hash-object "$dts")" = "4a9679b43792aa8fc6fd24ab4339e3f3724d78d9"
+          grep -A18 '^define Device/jdcloud_re-cp-03' target/linux/mediatek/image/filogic.mk | grep -F 'KERNEL := kernel-bin | libdeflate-gzip'
+
+      - name: Configure target and kernel capabilities
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          # Set kernel options in-place. The upstream generic fragment already
+          # contains explicit "not set" entries; appending duplicate symbols
+          # leaves Kconfig with conflicting values (NETKIT was the blocker).
+          set_kernel_option() {
+            file="$1"
+            option="$2"
+            value="$3"
+            if grep -q "^# ${option} is not set$" "$file"; then
+              sed -i "s/^# ${option} is not set$/${option}=${value}/" "$file"
+            elif grep -q "^${option}=" "$file"; then
+              sed -i "s/^${option}=.*/${option}=${value}/" "$file"
+            else
+              printf '%s=%s\n' "$option" "$value" >> "$file"
+            fi
+          }
+          kernel_fragment=target/linux/generic/config-6.18
+          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO y
+          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_DWARF5 y
+          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_BTF y
+          set_kernel_option "$kernel_fragment" CONFIG_BPF y
+          set_kernel_option "$kernel_fragment" CONFIG_BPF_SYSCALL y
+          set_kernel_option "$kernel_fragment" CONFIG_BPF_JIT y
+          set_kernel_option "$kernel_fragment" CONFIG_CGROUPS y
+          set_kernel_option "$kernel_fragment" CONFIG_CGROUP_BPF y
+          set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_BPF m
+          set_kernel_option "$kernel_fragment" CONFIG_NET_ACT_BPF m
+          set_kernel_option "$kernel_fragment" CONFIG_NET_SCH_INGRESS m
+          set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_ACT y
+          set_kernel_option "$kernel_fragment" CONFIG_NETKIT y
+          set_kernel_option "$kernel_fragment" CONFIG_NF_TABLES y
+          set_kernel_option "$kernel_fragment" CONFIG_NETFILTER_XT_TARGET_TPROXY m
+          set_kernel_option "$kernel_fragment" CONFIG_NFT_TPROXY m
+          # Fail early if the fragment still contains conflicting or missing values.
+          for spec in \
+            CONFIG_DEBUG_INFO=y CONFIG_DEBUG_INFO_DWARF5=y CONFIG_DEBUG_INFO_BTF=y \
+            CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y \
+            CONFIG_CGROUPS=y CONFIG_CGROUP_BPF=y CONFIG_NET_CLS_ACT=y \
+            CONFIG_NETKIT=y CONFIG_NET_CLS_BPF=m CONFIG_NET_ACT_BPF=m \
+            CONFIG_NET_SCH_INGRESS=m CONFIG_NF_TABLES=y \
+            CONFIG_NETFILTER_XT_TARGET_TPROXY=m CONFIG_NFT_TPROXY=m; do
+            grep -qx "$spec" "$kernel_fragment"
+          done
+          cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
+          make defconfig
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
+          grep -E '^(CONFIG_PACKAGE_(luci-theme-carbon|ddnsto|luci-app-ddnsto|honk|luci-app-honk|vmlinux-btf-builtin)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
+          for package in luci-theme-carbon ddnsto luci-app-ddnsto honk luci-app-honk vmlinux-btf-builtin; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || { echo "ERROR: ${package} is not selected"; exit 1; }
+          done
+          ./scripts/diffconfig.sh > ../diffconfig.txt
+
+      - name: Download sources
+        working-directory: openwrt
+        run: |
+          set -euxo pipefail
+          make download -j"$JOBS"
+          find dl -size -1024c -print -delete
+
+      - name: Build
+        working-directory: openwrt
+        run: |
+          set -o pipefail
+          make -j"$JOBS" V=s 2>&1 | tee ../build.log
+
+      - name: Verify and checksum ITB
+        if: success()
+        run: |
+          set -euxo pipefail
+          dir=openwrt/bin/targets/mediatek/filogic
+          kernel_build_dir=openwrt/build_dir/target-aarch64_cortex-a53_musl/linux-mediatek_filogic
+          image="$(find "$dir" -maxdepth 1 -type f -name '*jdcloud_re-cp-03*squashfs-sysupgrade.itb' -print -quit)"
+          test -n "$image"
+          test -s "$image"
+          kernel_config=""
+          for candidate in "$kernel_build_dir"/linux-6.18*/.config; do
+            if [ -f "$candidate" ]; then
+              kernel_config="$candidate"
+              break
+            fi
+          done
+          if [ -z "$kernel_config" ]; then
+            echo "ERROR: target Linux 6.18 kernel .config was not found"
+            find "$kernel_build_dir" -maxdepth 4 -name .config -print
+            exit 1
+          fi
+          echo "Using target kernel config: $kernel_config"
+          cp -L "$kernel_config" kernel.config.txt
+          for option in CONFIG_DEBUG_INFO CONFIG_DEBUG_INFO_BTF CONFIG_BPF CONFIG_BPF_SYSCALL CONFIG_BPF_JIT CONFIG_CGROUPS CONFIG_CGROUP_BPF CONFIG_NETKIT; do
+            if ! grep -qx "${option}=y" "$kernel_config"; then
+              echo "ERROR: required kernel option ${option}=y is missing"
+              grep -E "^${option}=|^# ${option} " "$kernel_config" || true
+              exit 1
+            fi
+          done
+          for option in CONFIG_NET_CLS_BPF CONFIG_NET_ACT_BPF CONFIG_NET_SCH_INGRESS; do
+            if ! grep -Eq "^${option}=(y|m)$" "$kernel_config"; then
+              echo "ERROR: required kernel option ${option} is missing"
+              grep -E "^${option}=|^# ${option} " "$kernel_config" || true
+              exit 1
+            fi
+          done
+          test "$(find openwrt/bin/packages -type f -name 'honk-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'luci-app-honk-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'luci-theme-carbon-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'ddnsto-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'luci-app-ddnsto-*.apk' | wc -l)" -ge 1
+          sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
+          {
+            printf 'Image: %s\n' "$image"
+            printf 'ImmortalWrt commit: %s\n' "$IMMORTALWRT_COMMIT"
+            printf 'Kernel config: %s\n' "$kernel_config"
+            printf 'Included packages: Honk + LuCI, Carbon theme, DDNSTO + LuCI\n'
+            grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" || true
+          } > "$dir/HOPEWRT-MANIFEST.txt"
+
+      - name: Upload firmware and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HopeWrt-RE-CP-03-${{ github.run_number }}
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
+            openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
+            openwrt/bin/packages/mediatek_filogic/**/*.apk
+            kernel.config.txt
+            diffconfig.txt
+            build.log

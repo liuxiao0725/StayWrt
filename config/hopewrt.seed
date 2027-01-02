@@ -1,0 +1,42 @@
+CONFIG_TARGET_mediatek=y
+CONFIG_TARGET_mediatek_filogic=y
+CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y
+
+CONFIG_VERSIONOPT=y
+CONFIG_VERSION_DIST="HopeWrt"
+CONFIG_VERSION_NUMBER="6.18"
+CONFIG_VERSION_NICK="RE-CP-03"
+CONFIG_VERSION_MANUFACTURER="HopeWrt"
+CONFIG_VERSION_PRODUCT="JDCloud RE-CP-03"
+
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-base=y
+CONFIG_PACKAGE_luci-compat=y
+CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+CONFIG_PACKAGE_luci-theme-carbon=y
+
+CONFIG_PACKAGE_ddnsto=y
+CONFIG_PACKAGE_luci-app-ddnsto=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_wget-ssl=y
+
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_ethtool=y
+CONFIG_PACKAGE_tcpdump=y
+CONFIG_PACKAGE_htop=y
+CONFIG_PACKAGE_nano=y
+CONFIG_PACKAGE_iperf3=y
+CONFIG_PACKAGE_block-mount=y
+CONFIG_PACKAGE_usbutils=y
+CONFIG_PACKAGE_lsblk=y
+CONFIG_PACKAGE_fdisk=y
+CONFIG_PACKAGE_kmod-tun=y
+
+# Honk engine, embedded doona UI and LuCI management page.
+CONFIG_PACKAGE_honk=y
+CONFIG_PACKAGE_luci-app-honk=y
+CONFIG_PACKAGE_vmlinux-btf-builtin=y
+
+# Kernel BTF/eBPF prerequisites are enforced in the 6.18 kernel config fragment.
