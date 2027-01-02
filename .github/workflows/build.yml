@@ -208,8 +208,8 @@ jobs:
               printf '%s=%s\n' "$option" "$value" >> "$file"
             fi
           }
-          # Apply the required options to both generic and MediaTek fragments.
-          # The target-specific fragment is merged later and must not undo BTF.
+          # Apply required options to both generic and MediaTek fragments.
+          # BTF needs a recent pahole and full DWARF5 debug info; NETKIT depends on BPF_SYSCALL.
           for kernel_fragment in target/linux/generic/config-6.18 target/linux/mediatek/filogic/config-6.18; do
             set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO y
             set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_REDUCED n
@@ -218,20 +218,18 @@ jobs:
             set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_DWARF5 y
             set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_BTF y
             set_kernel_option "$kernel_fragment" CONFIG_BPF y
-          set_kernel_option "$kernel_fragment" CONFIG_BPF_SYSCALL y
-          set_kernel_option "$kernel_fragment" CONFIG_BPF_JIT y
-          set_kernel_option "$kernel_fragment" CONFIG_CGROUPS y
-          set_kernel_option "$kernel_fragment" CONFIG_CGROUP_BPF y
-          set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_BPF m
-          set_kernel_option "$kernel_fragment" CONFIG_NET_ACT_BPF m
-          set_kernel_option "$kernel_fragment" CONFIG_NET_SCH_INGRESS m
-          set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_ACT y
-          set_kernel_option "$kernel_fragment" CONFIG_NETKIT y
-          set_kernel_option "$kernel_fragment" CONFIG_NF_TABLES y
-          set_kernel_option "$kernel_fragment" CONFIG_NETFILTER_XT_TARGET_TPROXY m
-          set_kernel_option "$kernel_fragment" CONFIG_NFT_TPROXY m
-          # Fail early if the fragment still contains conflicting or missing values.
-          for kernel_fragment in target/linux/generic/config-6.18 target/linux/mediatek/filogic/config-6.18; do
+            set_kernel_option "$kernel_fragment" CONFIG_BPF_SYSCALL y
+            set_kernel_option "$kernel_fragment" CONFIG_BPF_JIT y
+            set_kernel_option "$kernel_fragment" CONFIG_CGROUPS y
+            set_kernel_option "$kernel_fragment" CONFIG_CGROUP_BPF y
+            set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_BPF m
+            set_kernel_option "$kernel_fragment" CONFIG_NET_ACT_BPF m
+            set_kernel_option "$kernel_fragment" CONFIG_NET_SCH_INGRESS m
+            set_kernel_option "$kernel_fragment" CONFIG_NET_CLS_ACT y
+            set_kernel_option "$kernel_fragment" CONFIG_NETKIT y
+            set_kernel_option "$kernel_fragment" CONFIG_NF_TABLES y
+            set_kernel_option "$kernel_fragment" CONFIG_NETFILTER_XT_TARGET_TPROXY m
+            set_kernel_option "$kernel_fragment" CONFIG_NFT_TPROXY m
             for spec in \
               CONFIG_DEBUG_INFO=y CONFIG_DEBUG_INFO_DWARF5=y CONFIG_DEBUG_INFO_BTF=y \
               CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y \
