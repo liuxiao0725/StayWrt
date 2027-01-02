@@ -84,7 +84,7 @@ Honk 上游发布版本可能随时间变化。本分支当前以 `v0.1.0-beta.8
 
 ## 自动编译
 
-工作流文件：`.github/workflows/build-hopewrt-618.yml`
+工作流文件：`.github/workflows/build.yml`
 
 可通过 GitHub 仓库的 **Actions** 页面手动运行 **Build HopeWrt 6.18 — RE-CP-03**。手动运行参数：
 
