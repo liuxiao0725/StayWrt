@@ -30,7 +30,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl subversion swig time xsltproc libelf-dev ecj fastjar device-tree-compiler
+          sudo apt-get install -y build-essential clang llvm libbpf-dev pkg-config cmake libclang-dev zstd flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip zlib1g-dev file wget curl subversion swig time xsltproc libelf-dev ecj fastjar device-tree-compiler
 
       - name: Clone ImmortalWrt
         env:
@@ -70,9 +70,15 @@ jobs:
           cat >> feeds.conf.default <<'EOF'
           src-git argon https://github.com/jerrykuku/luci-theme-argon.git
           src-git argon_config https://github.com/jerrykuku/luci-app-argon-config.git
+          src-link daeuniverse /tmp/daeuniverse-openwrt-packages
           EOF
+          git clone --depth 1 https://github.com/daeuniverse/openwrt-packages.git /tmp/daeuniverse-openwrt-packages
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          ./scripts/feeds install -p daeuniverse honk luci-app-honk vmlinux-btf-builtin
+          git clone --branch v0.1.0-beta.8 https://github.com/daeuniverse/honk.git /tmp/daeuniverse-openwrt-packages/honk/src
+          test -f /tmp/daeuniverse-openwrt-packages/honk/src/Cargo.toml
+          test -f /tmp/daeuniverse-openwrt-packages/honk/src/.github/ci/pins.env
           git clone --depth 1 https://github.com/linkease/nas-packages.git /tmp/nas-packages
           git clone --depth 1 https://github.com/linkease/nas-packages-luci.git /tmp/nas-packages-luci
           find_package() {
@@ -96,6 +102,26 @@ jobs:
           test -f package/local-ddnsto/ddnsto/Makefile
           test -f package/local-ddnsto/luci-app-ddnsto/Makefile
 
+      - name: Install pinned Honk Rust toolchains and eBPF linker
+        working-directory: /tmp/daeuniverse-openwrt-packages/honk/src
+        run: |
+          set -euxo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          stable="$(grep -oP '^channel\s*=\s*"\K[^"]+' rust-toolchain.toml)"
+          ebpf="$(grep -oP '^channel\s*=\s*"\K[^"]+' crates/honk-ebpf/rust-toolchain.toml)"
+          rustup toolchain install "$stable" --profile minimal --component rustfmt --component clippy
+          rustup target add --toolchain "$stable" aarch64-unknown-linux-musl
+          rustup toolchain install "$ebpf" --profile minimal --component rust-src --component llvm-tools
+          source .github/ci/pins.env
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bpf-linker.tar.zst" \
+            "https://github.com/aya-rs/bpf-linker/releases/download/v${BPF_LINKER_VERSION}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          echo "${BPF_LINKER_SHA256}  $RUNNER_TEMP/bpf-linker.tar.zst" | sha256sum -c -
+          zstd -dc "$RUNNER_TEMP/bpf-linker.tar.zst" | tar -xf - -C "$HOME/.cargo/bin" bpf-linker
+          bpf-linker --version
       - name: Add first-boot defaults
         working-directory: openwrt
         run: |
@@ -130,6 +156,9 @@ jobs:
             fi
           }
           kernel_fragment=target/linux/generic/config-6.18
+          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO y
+          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_DWARF5 y
+          set_kernel_option "$kernel_fragment" CONFIG_DEBUG_INFO_BTF y
           set_kernel_option "$kernel_fragment" CONFIG_BPF y
           set_kernel_option "$kernel_fragment" CONFIG_BPF_SYSCALL y
           set_kernel_option "$kernel_fragment" CONFIG_BPF_JIT y
@@ -145,6 +174,7 @@ jobs:
           set_kernel_option "$kernel_fragment" CONFIG_NFT_TPROXY m
           # Fail early if the fragment still contains conflicting or missing values.
           for spec in \
+            CONFIG_DEBUG_INFO=y CONFIG_DEBUG_INFO_DWARF5=y CONFIG_DEBUG_INFO_BTF=y \
             CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y \
             CONFIG_CGROUPS=y CONFIG_CGROUP_BPF=y CONFIG_NET_CLS_ACT=y \
             CONFIG_NETKIT=y CONFIG_NET_CLS_BPF=m CONFIG_NET_ACT_BPF=m \
@@ -155,7 +185,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
           make defconfig
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
-          grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
+          grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto|honk|luci-app-honk|vmlinux-btf-builtin)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
           ./scripts/diffconfig.sh > ../diffconfig.txt
 
       - name: Download sources
@@ -194,7 +224,7 @@ jobs:
           fi
           echo "Using target kernel config: $kernel_config"
           cp -L "$kernel_config" kernel.config.txt
-          for option in CONFIG_BPF CONFIG_BPF_SYSCALL CONFIG_BPF_JIT CONFIG_CGROUPS CONFIG_CGROUP_BPF CONFIG_NETKIT; do
+          for option in CONFIG_DEBUG_INFO CONFIG_DEBUG_INFO_BTF CONFIG_BPF CONFIG_BPF_SYSCALL CONFIG_BPF_JIT CONFIG_CGROUPS CONFIG_CGROUP_BPF CONFIG_NETKIT; do
             if ! grep -qx "${option}=y" "$kernel_config"; then
               echo "ERROR: required kernel option ${option}=y is missing"
               grep -E "^${option}=|^# ${option} " "$kernel_config" || true
@@ -208,11 +238,14 @@ jobs:
               exit 1
             fi
           done
+          test "$(find openwrt/bin/packages -type f -name 'honk-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'luci-app-honk-*.apk' | wc -l)" -ge 1
           sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
           {
             printf 'Image: %s\n' "$image"
             printf 'ImmortalWrt commit: %s\n' "$IMMORTALWRT_COMMIT"
             printf 'Kernel config: %s\n' "$kernel_config"
+            printf 'Honk packages: honk + luci-app-honk included\n'
             grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" || true
           } > "$dir/HOPEWRT-MANIFEST.txt"
 
@@ -227,6 +260,7 @@ jobs:
             openwrt/bin/targets/mediatek/filogic/*jdcloud_re-cp-03*squashfs-sysupgrade.itb
             openwrt/bin/targets/mediatek/filogic/HOPEWRT-SHA256SUMS
             openwrt/bin/targets/mediatek/filogic/HOPEWRT-MANIFEST.txt
+            openwrt/bin/packages/mediatek_filogic/**/*.apk
             kernel.config.txt
             diffconfig.txt
             build.log
