@@ -72,14 +72,17 @@ jobs:
         run: |
           set -euxo pipefail
           cat >> feeds.conf.default <<'EOF'
-          src-git carbon https://github.com/mrjoechen/luci-theme-carbon.git
           src-link daeuniverse /tmp/daeuniverse-openwrt-packages
           EOF
           git clone --depth 1 https://github.com/daeuniverse/openwrt-packages.git /tmp/daeuniverse-openwrt-packages
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          ./scripts/feeds install -p carbon luci-theme-carbon
           ./scripts/feeds install -p daeuniverse honk luci-app-honk vmlinux-btf-builtin
+          # Carbon's repository is a single package at its repository root,
+          # not a conventional multi-package feed. Place it directly in package/.
+          mkdir -p package/local
+          git clone --depth 1 https://github.com/mrjoechen/luci-theme-carbon.git package/local/luci-theme-carbon
+          test -f package/local/luci-theme-carbon/Makefile
           git clone --branch v0.1.0-beta.8 https://github.com/daeuniverse/honk.git /tmp/daeuniverse-openwrt-packages/honk/src
           test -f /tmp/daeuniverse-openwrt-packages/honk/src/Cargo.toml
           test -f /tmp/daeuniverse-openwrt-packages/honk/src/.github/ci/pins.env
