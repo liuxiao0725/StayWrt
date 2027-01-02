@@ -1,5 +1,9 @@
 name: Build HopeWrt 6.18 — RE-CP-03
 
+concurrency:
+  group: hopewrt-618-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
@@ -63,18 +67,18 @@ jobs:
             exit 1
           fi
 
-      - name: Add Argon feeds and DDNSTO packages
+      - name: Add Carbon, Honk and DDNSTO packages
         working-directory: openwrt
         run: |
           set -euxo pipefail
           cat >> feeds.conf.default <<'EOF'
-          src-git argon https://github.com/jerrykuku/luci-theme-argon.git
-          src-git argon_config https://github.com/jerrykuku/luci-app-argon-config.git
+          src-git carbon https://github.com/mrjoechen/luci-theme-carbon.git
           src-link daeuniverse /tmp/daeuniverse-openwrt-packages
           EOF
           git clone --depth 1 https://github.com/daeuniverse/openwrt-packages.git /tmp/daeuniverse-openwrt-packages
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          ./scripts/feeds install -p carbon luci-theme-carbon
           ./scripts/feeds install -p daeuniverse honk luci-app-honk vmlinux-btf-builtin
           git clone --branch v0.1.0-beta.8 https://github.com/daeuniverse/honk.git /tmp/daeuniverse-openwrt-packages/honk/src
           test -f /tmp/daeuniverse-openwrt-packages/honk/src/Cargo.toml
@@ -185,7 +189,10 @@ jobs:
           cp "$GITHUB_WORKSPACE/config/hopewrt.seed" .config
           make defconfig
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y$' .config
-          grep -E '^(CONFIG_PACKAGE_(luci-theme-argon|ddnsto|luci-app-ddnsto|honk|luci-app-honk|vmlinux-btf-builtin)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
+          grep -E '^(CONFIG_PACKAGE_(luci-theme-carbon|ddnsto|luci-app-ddnsto|honk|luci-app-honk|vmlinux-btf-builtin)=y|CONFIG_TARGET_mediatek_filogic_DEVICE_jdcloud_re-cp-03=y)' .config
+          for package in luci-theme-carbon ddnsto luci-app-ddnsto honk luci-app-honk vmlinux-btf-builtin; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || { echo "ERROR: ${package} is not selected"; exit 1; }
+          done
           ./scripts/diffconfig.sh > ../diffconfig.txt
 
       - name: Download sources
@@ -240,12 +247,15 @@ jobs:
           done
           test "$(find openwrt/bin/packages -type f -name 'honk-*.apk' | wc -l)" -ge 1
           test "$(find openwrt/bin/packages -type f -name 'luci-app-honk-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'luci-theme-carbon-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'ddnsto-*.apk' | wc -l)" -ge 1
+          test "$(find openwrt/bin/packages -type f -name 'luci-app-ddnsto-*.apk' | wc -l)" -ge 1
           sha256sum "$image" | tee "$dir/HOPEWRT-SHA256SUMS"
           {
             printf 'Image: %s\n' "$image"
             printf 'ImmortalWrt commit: %s\n' "$IMMORTALWRT_COMMIT"
             printf 'Kernel config: %s\n' "$kernel_config"
-            printf 'Honk packages: honk + luci-app-honk included\n'
+            printf 'Included packages: Honk + LuCI, Carbon theme, DDNSTO + LuCI\n'
             grep -E '^(CONFIG_(BPF|BPF_SYSCALL|BPF_JIT|CGROUPS|CGROUP_BPF|NETKIT|NET_CLS_BPF|NET_ACT_BPF|NET_SCH_INGRESS|NET_CLS_ACT|NF_TABLES|NFT_TPROXY)=|# CONFIG_.* is not set)' "$kernel_config" || true
           } > "$dir/HOPEWRT-MANIFEST.txt"
 
